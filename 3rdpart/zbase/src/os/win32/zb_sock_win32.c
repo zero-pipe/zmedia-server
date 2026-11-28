@@ -116,6 +116,17 @@ zb_err_t zb_sock_apply_udp_opts(int fd)
     if (set_nonblock(fd, 1) != ZB_OK)
         return ZB_ERR_PLATFORM;
     set_cloexec(fd);
+    /*
+     * 收包缓冲：Windows 默认 SO_RCVBUF 只有 8KB～64KB，国标 UDP 高码流下内核
+     * 直接丢包且不报错，只表现为 RTP 序号跳变 + 画面卡顿。这里主动申请 8MB，
+     * 失败不致命（系统会截断到上限），流照常建立。
+     */
+    {
+        int rcvbuf = 8 * 1024 * 1024;
+
+        (void)setsockopt(to_sock(fd), SOL_SOCKET, SO_RCVBUF, (const char *)&rcvbuf,
+                         sizeof(rcvbuf));
+    }
     return ZB_OK;
 }
 

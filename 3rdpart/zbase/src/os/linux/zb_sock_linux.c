@@ -110,6 +110,17 @@ zb_err_t zb_sock_apply_udp_opts(int fd)
         return ZB_ERR_PLATFORM;
     if (set_cloexec(fd) != ZB_OK)
         return ZB_ERR_PLATFORM;
+    /*
+     * 收包缓冲：默认的 net.core.rmem_default（常见 208KB）在国标 UDP 高码流
+     * （1080p 4~8Mbps，突发时一帧几十个包）下很容易溢出；溢出丢的包不报错，
+     * 只表现为 RTP 序号跳变 + 画面卡顿。这里主动申请 8MB，失败不致命
+     * （内核按 net.core.rmem_max 截断），流照常建立。
+     */
+    {
+        int rcvbuf = 8 * 1024 * 1024;
+
+        (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+    }
     return ZB_OK;
 }
 
