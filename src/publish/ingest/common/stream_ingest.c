@@ -405,6 +405,8 @@ void zms_live_ingest_reset_upstream(zms_live_ingest *ch)
     ch->rtmp_demux = NULL;
     ch->have_video_cfg = 0;
     ch->have_audio_cfg = 0;
+    ch->aac_rate = 0;
+    ch->aac_channels = 0;
     ch->gop_vcfg_applied = 0;
     ch->video_cfg_len = 0;
     ch->av_origin_set = 0;
@@ -561,7 +563,8 @@ static void ingest_rtmp_demux_on_frame(const zms_frame *frame, void *user)
             out.size = raw_len;
             zn_buf_set_len(buf, raw_len);
         }
-        ch->source->has_audio = 1;
+        /* codec 未能识别时不要置 has_audio，否则 media/info 会输出 invalid。 */
+        ch->source->has_audio = ch->source->audio.ready ? 1 : ch->source->has_audio;
     } else {
         zn_buf_unref(buf);
         return;
@@ -762,7 +765,10 @@ zn_err_t zms_live_ingest_input_rtmp_audio(zms_live_ingest *ch, uint32_t tag_dts_
          * 同时更新 timeline 的音频采样率——ADTS 帧不含采样率，后续把 raw AAC
          * 转 ADTS 需要这里定下的参数。最后把 ASC 也喂给 demux，保证 profile
          * 一致。 */
-        if (!ch->have_audio_cfg) {
+        /* source_clear 后 source->audio 会被归零，但 have_audio_cfg 仍是 1；
+         * 仅看标志会导致清流后 audioCodec 一直为 invalid。 */
+        if (!ch->have_audio_cfg || !ch->source->audio.ready ||
+            ch->source->audio.codec == ZMS_CODEC_INVALID) {
             zms_codec_id vc = ZMS_CODEC_INVALID;
             if (ch->source->has_video && ch->source->video.codec != ZMS_CODEC_INVALID) {
                 vc = ch->source->video.codec;

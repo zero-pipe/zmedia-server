@@ -9,7 +9,16 @@
 
 void zms_live_ingest_g711_ensure(zms_live_ingest *ch, zms_codec_id codec)
 {
-    if (!ch || ch->have_audio_cfg) {
+    if (!ch || !ch->source) {
+        return;
+    }
+    /* have_audio_cfg 不会被 source_clear 复位：若音轨元数据已被清空（清流/
+     * 重连），必须重建，否则 media/info 会一直报 audioCodec=invalid。已有
+     * 其它编码的真实音轨则尊重它，不做覆盖。 */
+    if (ch->source->audio.ready && ch->source->audio.codec == codec) {
+        ch->have_audio_cfg = 1;
+        ch->source->has_audio = 1;
+        zms_live_ingest_mark_real_audio(ch);
         return;
     }
     int rate = 8000;
@@ -44,6 +53,8 @@ zn_err_t zms_live_ingest_input_g711_es(zms_live_ingest *ch, zms_codec_id codec,
     frame.codec = codec;
     frame.track = ZMS_TRACK_AUDIO;
     live_ingest_write_frame(ch, &frame);
-    ch->source->has_audio = 1;
+    /* 编码检查拒绝等情况下 ensure 可能没建成音轨，别置 has_audio 造成
+     * media/info 出现 audioCodec=invalid。 */
+    ch->source->has_audio = ch->source->audio.ready ? 1 : ch->source->has_audio;
     return ZN_OK;
 }

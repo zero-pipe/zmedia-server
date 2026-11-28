@@ -315,6 +315,12 @@ static size_t handle_close_stream(const zms_webapi_query_map *q, char *body, siz
         return webapi_respond_json(ZMS_API_NOT_FOUND, "can not find the stream", NULL, body, body_cap);
     }
     int force = q->force[0] && q->force[0] != '0';
+    /* 关流是排障最难回溯的动作：谁在这条流上按了停止、是不是自动清理
+     * 误删了国标推流，全看这条日志。之前没有任何记录，出问题时只能看到
+     * source_clear 却找不到发起方。 */
+    zn_info("[webapi] close_stream schema=%s app=%s stream=%s force=%d readers=%d publishing=%d",
+            schema, q->app, q->stream, force, zms_media_source_reader_count(src),
+            src->publishing);
     int ok = zms_media_source_close(src, force);
     *http_status = 200;
     if (ok) {
@@ -363,6 +369,9 @@ static size_t handle_close_streams(const zms_webapi_query_map *q, char *body, si
                                    int *http_status)
 {
     zms_webapi_close_streams_ctx ctx = {q, 0, 0, q->force[0] && q->force[0] != '0'};
+    zn_info("[webapi] close_streams schema=%s app=%s stream=%s force=%d",
+            q->schema[0] ? q->schema : "(any)", q->app[0] ? q->app : "(any)",
+            q->stream[0] ? q->stream : "(any)", ctx.force);
     zms_media_source_filter filter = {
         .schema = q->schema[0] ? q->schema : NULL,
         .vhost = q->vhost[0] ? q->vhost : NULL,

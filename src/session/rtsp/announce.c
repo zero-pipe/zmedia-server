@@ -172,9 +172,6 @@ static void apply_announce_sdp(zms_rtsp_session *rs, const char *sdp, size_t sdp
                 rs->video_rtp_ch = (uint8_t)(i * 2);
             }
         } else if (t->type == ZMS_TRACK_AUDIO) {
-            if (rs->source) {
-                rs->source->has_audio = 1;
-            }
             rs->pb.audio_rate = t->sample_rate > 0 ? t->sample_rate : 44100;
             rs->pb.audio_channels = t->channels > 0 ? t->channels : 2;
             if (t->codec == ZMS_CODEC_G711A || t->codec == ZMS_CODEC_G711U) {
@@ -210,6 +207,7 @@ static void apply_announce_sdp(zms_rtsp_session *rs, const char *sdp, size_t sdp
                 }
             }
             if (rs->source && rs->pb.audio_codec != ZMS_CODEC_INVALID) {
+                rs->source->has_audio = 1;
                 rs->source->audio.codec = rs->pb.audio_codec;
                 rs->source->audio.sample_rate = rs->pb.audio_rate;
                 rs->source->audio.channels = rs->pb.audio_channels;

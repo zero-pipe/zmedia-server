@@ -8,6 +8,7 @@
 #include "zms/ops/api/webhook/webhook_client.h"
 #include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "zms/core/event.h"
+#include "zms/media/wire/rtcp.h"
 #include "zms/media/wire/rtp_packet.h"
 #include "zms/publish/ingest/common/stream_ingest.h"
 #include "zms/util/buf_pool.h"
@@ -16,6 +17,8 @@
 #include "zn/net/tcp_server.h"
 #include "zn/net/udp_server.h"
 #include "zn/net/socket.h"
+#include "zn/platform.h"
+#include "zn/util/timer.h"
 #include "zn/util/log.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -164,8 +167,20 @@ static void rtp_ps_slot_commit_publish(zms_rtp_ps_server_slot *slot)
 
 static void rtp_ps_slot_finish_publish(zms_rtp_ps_server_slot *slot)
 {
-    if (!slot || slot->publish_started || !slot->source) {
+    if (!slot || !slot->source) {
         return;
+    }
+    /* publish_started 只在「发布态仍然有效」时才算数：源可能被外部
+     * close_stream / 读者清理 / 录像收尾清空过（source_clear 会把
+     * publishing 置 0 并清 GOP 与轨道信息）。若不在这里复核，槽位会
+     * 永久停在「收到 RTP 但不再发布」——平台侧看到流不在了就重发
+     * INVITE 或直接 BYE，这正是 GB 播放十来秒后黑屏的主要表现之一。 */
+    if (slot->publish_started && slot->source->publishing) {
+        return;
+    }
+    if (slot->publish_started) {
+        zn_info("[rtp-ps] republish after source reset app=%s stream=%s port=%u", slot->app,
+                slot->stream, (unsigned)slot->port);
     }
     /* 信令协商槽位默认录制；外部直推按开槽时验签结论决定。 */
     slot->source->enable_mp4 = slot->signaling_authorized ? 1 : slot->auth_enable_mp4;
@@ -183,11 +198,21 @@ static void rtp_ps_slot_finish_publish(zms_rtp_ps_server_slot *slot)
 static void rtp_ps_on_ps_frame(const zms_frame *frame, void *user)
 {
     zms_rtp_ps_server_slot *slot = (zms_rtp_ps_server_slot *)user;
+    zn_err_t rc;
 
     if (!slot || !slot->ingress || !frame || frame->size == 0) {
         return;
     }
-    if (zms_live_ingest_input_frame(slot->ingress, frame) != ZN_OK) {
+    rc = zms_live_ingest_input_frame(slot->ingress, frame);
+    if (rc != ZN_OK) {
+        /* 收到 PS 却迟迟不发布，最常见就是这里被 capability/编码检查挡掉了。
+         * 日志只打前两帧，避免持续失败时刷屏。 */
+        if (slot->recv_pkts <= 3) {
+            zn_warn("[GB28181 zms] ps frame rejected codec=%s track=%d key=%d bytes=%zu rc=%d "
+                    "app=%s stream=%s",
+                    zms_codec_name(frame->codec), (int)frame->track, frame->keyframe, frame->size,
+                    (int)rc, slot->app, slot->stream);
+        }
         return;
     }
     if (frame->track == ZMS_TRACK_VIDEO && frame->keyframe) {
@@ -383,6 +408,16 @@ static void rtp_ps_feed_rtp_packet(zms_rtp_ps_server_slot *slot, const uint8_t *
             slot->payload_type);
     }
     if (zms_rtp_is_rtcp(data, len)) {
+        /* 对端的 RTCP（SR/RR/SDES/BYE）。我们只需要 SR 里的 NTP 时间点来填
+         * RR 的 LSR/DLSR，其余字段不回灌。UU 之前这里是直接 return，导致
+         * 回出去的 RR 的 lsr/dlsr 恒为 0，部分摄像机据此判定平台没在接收。 */
+        zms_rtcp_sr sr;
+
+        if (zms_rtcp_parse_sr(data, len, &sr) == ZN_OK) {
+            slot->rtcp_last_sr_lsr = (sr.ntp_sec << 16) | (sr.ntp_frac >> 16);
+            slot->rtcp_last_sr_us = zn_monotonic_ms() * 1000u;
+            slot->rtcp_last_sr_valid = 1;
+        }
         return;
     }
     if (zms_rtp_parse(data, len, &rtp) != ZN_OK) {
@@ -406,6 +441,72 @@ static void rtp_ps_feed_rtp_packet(zms_rtp_ps_server_slot *slot, const uint8_t *
         return;
     }
     slot->recv_pkts++;
+
+    /* ── RFC 3550 附录 A：序号/抖动统计 ────────────────────────────────
+     * 只用于生成 RR 报告块，不影响媒体路径。序号按 16 位回绕展开成
+     * 32 位，算术差永远落在有符号小范围内，避免跨回绕误判巨量丢包。 */
+    {
+        int32_t seq_ext = (int32_t)rtp.hdr.seq;
+
+        if (slot->rtcp_first) {
+            if (slot->rtcp_last_seq_ext >= 0) {
+                int32_t delta = seq_ext - (slot->rtcp_last_seq_ext & 0xffff);
+                if (delta < -32768) {
+                    delta += 65536;
+                } else if (delta > 32767) {
+                    delta -= 65536;
+                }
+                seq_ext = slot->rtcp_last_seq_ext + delta;
+            } else {
+                seq_ext = (int32_t)rtp.hdr.seq;
+            }
+            if (seq_ext > (int32_t)slot->rtcp_highest_seq_ext) {
+                /* 正常前进：期望包数累加序号跨度，便于算出真实丢包 */
+                slot->rtcp_expected += (uint32_t)(seq_ext - (int32_t)slot->rtcp_highest_seq_ext);
+                slot->rtcp_highest_seq_ext = (uint32_t)seq_ext;
+            }
+            slot->rtcp_received += 1;
+
+            /* 抖动：RFC 3550 A.8，按到达间隔与 RTP 时间戳间隔之差的 1/16 平滑 */
+            {
+                uint64_t now_us = zn_monotonic_ms() * 1000u;
+
+                if (slot->rtcp_last_arrival_us) {
+                    int64_t d_us = (int64_t)(now_us - slot->rtcp_last_arrival_us);
+                    int64_t d_ts = (int64_t)rtp.hdr.timestamp - (int64_t)slot->rtcp_last_ts;
+                    /* 90kHz 时戳 → 微秒；AAC 等其它时钟按比值换算 */
+                    int64_t d_ts_us = d_ts * 1000000LL / (int64_t)ZMS_RTP90_CLOCK;
+                    int64_t diff = d_us - d_ts_us;
+                    int64_t jitter_q4;
+
+                    if (diff < 0) {
+                        diff = -diff;
+                    }
+                    jitter_q4 = (int64_t)slot->rtcp_jitter_q4 + diff;
+                    slot->rtcp_jitter_q4 = (uint32_t)(jitter_q4 / 16);
+                }
+                slot->rtcp_last_arrival_us = now_us;
+                slot->rtcp_last_ts = rtp.hdr.timestamp;
+            }
+            slot->rtcp_last_seq_ext = seq_ext;
+        } else {
+            slot->rtcp_first = 1;
+            slot->rtcp_last_seq_ext = seq_ext;
+            slot->rtcp_highest_seq_ext = (uint32_t)seq_ext;
+            slot->rtcp_base_seq_ext = (uint32_t)seq_ext;
+            slot->rtcp_last_ts = rtp.hdr.timestamp;
+            slot->rtcp_last_arrival_us = zn_monotonic_ms() * 1000u;
+            slot->rtcp_expected = 1;
+            slot->rtcp_received = 1;
+        }
+        /* 记录对端 SSRC 与来源，供 RR 报告块与回包地址使用 */
+        slot->rtcp_src_ssrc = rtp.hdr.ssrc;
+        if (peer_ip && peer_ip[0]) {
+            strncpy(slot->rtp_peer_ip, peer_ip, sizeof(slot->rtp_peer_ip) - 1);
+            slot->rtp_peer_ip[sizeof(slot->rtp_peer_ip) - 1] = '\0';
+            slot->rtp_peer_port = peer_port;
+        }
+    }
     if (slot->recv_pkts == 1) {
         zn_info("[GB28181 zms 5/6] first RTP/PS app=%s stream=%s pt=%u ssrc=%u len=%zu from %s:%u "
                  "tcp_mode=%d",
@@ -491,6 +592,18 @@ static void rtp_ps_on_udp_packet(zn_udp_server *srv, const char *peer_ip, uint16
 
     (void)srv;
     if (!slot || !data || len < ZMS_RTP_HDR_SIZE) {
+        return;
+    }
+    /* RTCP 常与 RTP 共用监听（GB28181 UDP 约定为 RTP 端口+1，由独立 UDP
+     * 监听收取）。这里也接住混入的 RTCP，保证收到 SR 时能更新 LSR。 */
+    if (zms_rtp_is_rtcp((const uint8_t *)data, len)) {
+        zms_rtcp_sr sr;
+
+        if (zms_rtcp_parse_sr((const uint8_t *)data, len, &sr) == ZN_OK) {
+            slot->rtcp_last_sr_lsr = (sr.ntp_sec << 16) | (sr.ntp_frac >> 16);
+            slot->rtcp_last_sr_us = zn_monotonic_ms() * 1000u;
+            slot->rtcp_last_sr_valid = 1;
+        }
         return;
     }
     slot->raw_udp_pkts++;
@@ -687,19 +800,287 @@ static zn_err_t rtp_ps_udp_listen(zms_rtp_ps_server_slot *slot, uint16_t port)
     zn_udp_server_opts_t uopts;
     static const zn_udp_server_ops_t udp_ops = {rtp_ps_on_udp_packet};
 
-    memset(&uopts, 0, sizeof(uopts));
-    uopts.host = "0.0.0.0";
-    uopts.port = port;
-    uopts.reuse = 1;
-    uopts.poller = slot->poller;
-    uopts.ops = &udp_ops;
-    uopts.user = slot;
-    slot->udp = zn_udp_server_create(&uopts);
-    if (!slot->udp || zn_udp_server_start(slot->udp) != ZN_OK) {
-        return ZN_ERR_STATE;
+    /* 端口号必须是偶数：RFC 3550 规定 RTP 用偶数端口、RTCP 用紧邻的 port+1。
+     * 让系统随机分配时可能拿到奇数端口，此时对端按约定把 RTCP 发到我们没
+     * 监听的 port+1（奇数+1 撞到别人的端口），表现为收不到回执。这里最多
+     * 重试 8 次直到拿到偶数端口。 */
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        memset(&uopts, 0, sizeof(uopts));
+        uopts.host = "0.0.0.0";
+        uopts.port = port;
+        uopts.reuse = 1;
+        uopts.poller = slot->poller;
+        uopts.ops = &udp_ops;
+        uopts.user = slot;
+        slot->udp = zn_udp_server_create(&uopts);
+        if (!slot->udp || zn_udp_server_start(slot->udp) != ZN_OK) {
+            if (slot->udp) {
+                zn_udp_server_destroy(slot->udp);
+                slot->udp = NULL;
+            }
+            return ZN_ERR_STATE;
+        }
+        slot->port = zn_udp_server_port(slot->udp);
+        if (port != 0 || (slot->port % 2) == 0) {
+            return ZN_OK;
+        }
+        zn_udp_server_stop(slot->udp);
+        zn_udp_server_destroy(slot->udp);
+        slot->udp = NULL;
     }
-    slot->port = zn_udp_server_port(slot->udp);
-    return ZN_OK;
+    return ZN_ERR_STATE;
+}
+
+/*
+ * ── RTCP 接收报告（保活）────────────────────────────────────────────
+ * GB28181 设备普遍按 RFC 3550 判断「对端是否还在接收」：RTP 到了以后若在
+ * 一定时间内收不到任何 RTCP 回执（RR），设备会主动 BYE 断流，表现为播放
+ * 十来秒后黑屏、平台再重新 INVITE。我们只收流不发送媒体，因此这里做最小
+ * 但规范的一套接收侧：监听 RTP 端口+1 收 SR、按 RFC 3550 附录 A 统计丢包
+ * 与抖动、周期回 RR（带 LSR/DLSR）。RR 只有 32 字节，开销可忽略。
+ */
+#define RTP_PS_RTCP_FIRST_MS 1000u
+#define RTP_PS_RTCP_INTERVAL_MS 2500u
+
+static void rtp_ps_rtcp_on_udp(zn_udp_server *srv, const char *peer_ip, uint16_t peer_port,
+                               const void *data, size_t len, void *user);
+
+/* 记录对端 SR 的 NTP 中间 32 位，供 RR 的 LSR/DLSR 使用 */
+static void rtp_ps_rtcp_note_sr(zms_rtp_ps_server_slot *slot, const uint8_t *data, size_t len)
+{
+    zms_rtcp_sr sr;
+
+    if (!slot || !data || zms_rtcp_parse_sr(data, len, &sr) != ZN_OK) {
+        return;
+    }
+    slot->rtcp_last_sr_lsr = (sr.ntp_sec << 16) | (sr.ntp_frac >> 16);
+    slot->rtcp_last_sr_us = zn_monotonic_ms() * 1000u;
+    slot->rtcp_last_sr_valid = 1;
+    if (sr.ssrc) {
+        slot->rtcp_src_ssrc = sr.ssrc;
+    }
+}
+
+static void rtp_ps_rtcp_learn_peer(zms_rtp_ps_server_slot *slot, const char *peer_ip,
+                                   uint16_t peer_port)
+{
+    if (!slot || !peer_ip || !peer_ip[0] || peer_port == 0) {
+        return;
+    }
+    strncpy(slot->rtcp_peer_ip, peer_ip, sizeof(slot->rtcp_peer_ip) - 1);
+    slot->rtcp_peer_ip[sizeof(slot->rtcp_peer_ip) - 1] = '\0';
+    slot->rtcp_peer_port = peer_port;
+}
+
+/* 监听 RTP 端口+1。设备发来的 SR/SDES/BYE 在这里消化；偶有设备把 RTP
+ * 也发到这个端口，转给主处理路径即可。 */
+static void rtp_ps_rtcp_on_udp(zn_udp_server *srv, const char *peer_ip, uint16_t peer_port,
+                               const void *data, size_t len, void *user)
+{
+    zms_rtp_ps_server_slot *slot = (zms_rtp_ps_server_slot *)user;
+
+    (void)srv;
+    if (!slot || !data || len < 8) {
+        return;
+    }
+    if (zms_rtp_is_rtcp((const uint8_t *)data, len)) {
+        rtp_ps_rtcp_note_sr(slot, (const uint8_t *)data, len);
+        rtp_ps_rtcp_learn_peer(slot, peer_ip, peer_port);
+        return;
+    }
+    rtp_ps_on_udp_packet(srv, peer_ip, peer_port, data, len, user);
+}
+
+/* 计算并回一个 RR。返回非 0 表示已发出。 */
+static int rtp_ps_rtcp_send_rr(zms_rtp_ps_server_slot *slot)
+{
+    uint8_t pkt[32];
+    uint8_t framed[34];
+    uint32_t expected_interval;
+    uint32_t received_interval;
+    uint32_t lost_interval = 0;
+    uint32_t fraction = 0;
+    uint32_t cumulative;
+    uint32_t dlsr = 0;
+    size_t n;
+    const char *ip;
+    uint16_t port;
+    int first_report;
+
+    if (!slot || !slot->rtcp_first) {
+        return 0;
+    }
+
+    first_report = (slot->rtcp_prev_expected == 0);
+
+    expected_interval = slot->rtcp_expected - slot->rtcp_prev_expected;
+    received_interval = slot->rtcp_received - slot->rtcp_prev_received;
+    if (expected_interval > 0) {
+        if (received_interval < expected_interval) {
+            lost_interval = expected_interval - received_interval;
+        }
+        fraction = (uint32_t)(((uint64_t)lost_interval << 8) / expected_interval);
+        if (fraction > 255u) {
+            fraction = 255u;
+        }
+    }
+    slot->rtcp_prev_expected = slot->rtcp_expected;
+    slot->rtcp_prev_received = slot->rtcp_received;
+
+    cumulative = slot->rtcp_expected > slot->rtcp_received
+                     ? slot->rtcp_expected - slot->rtcp_received
+                     : 0;
+    if (cumulative > 0x7fffffu) {
+        cumulative = 0x7fffffu; /* 24 位有符号上限，防溢出成负丢包 */
+    }
+    if (slot->rtcp_last_sr_valid && slot->rtcp_last_sr_us) {
+        uint64_t now_us = zn_monotonic_ms() * 1000u;
+        uint64_t d_us = now_us > slot->rtcp_last_sr_us ? now_us - slot->rtcp_last_sr_us : 0;
+
+        dlsr = (uint32_t)((d_us * 65536u) / 1000000u);
+    }
+
+    n = zms_rtcp_build_rr_ex(pkt, sizeof(pkt), slot->rtcp_local_ssrc, slot->rtcp_src_ssrc,
+                             fraction, cumulative, slot->rtcp_highest_seq_ext & 0xffffu,
+                             slot->rtcp_jitter_q4 >> 4, slot->rtcp_last_sr_lsr, dlsr);
+    if (n != sizeof(pkt)) {
+        return 0;
+    }
+
+    if (slot->tcp_mode == ZMS_RTP_PS_TCP_PASSIVE) {
+        if (!slot->tcp_sess) {
+            return 0;
+        }
+        /* RFC4571：TCP 上的 RTCP 同样带 2 字节长度前缀 */
+        framed[0] = (uint8_t)(n >> 8);
+        framed[1] = (uint8_t)n;
+        memcpy(framed + 2, pkt, n);
+        if (zn_tcp_session_send(slot->tcp_sess, framed, n + 2) != ZN_OK) {
+            return 0;
+        }
+        if (first_report) {
+            zn_info("[GB28181 zms] first RTCP RR app=%s stream=%s mode=TCP ssrc=%u", slot->app,
+                    slot->stream, (unsigned)slot->rtcp_src_ssrc);
+        }
+        return 1;
+    }
+    if (slot->tcp_mode == ZMS_RTP_PS_TCP_ACTIVE) {
+        if (!slot->tcp_cli) {
+            return 0;
+        }
+        framed[0] = (uint8_t)(n >> 8);
+        framed[1] = (uint8_t)n;
+        memcpy(framed + 2, pkt, n);
+        if (zn_tcp_client_send(slot->tcp_cli, framed, n + 2) != ZN_OK) {
+            return 0;
+        }
+        if (first_report) {
+            zn_info("[GB28181 zms] first RTCP RR app=%s stream=%s mode=TCP-ACTIVE ssrc=%u",
+                    slot->app, slot->stream, (unsigned)slot->rtcp_src_ssrc);
+        }
+        return 1;
+    }
+
+    /* UDP：优先回到设备发 RTCP 的地址；还没收到过就按 RFC 3550 约定
+     * 发到「RTP 来源端口+1」（即设备的 RTCP 端口）。 */
+    if (slot->rtcp_peer_port && slot->rtcp_peer_ip[0]) {
+        ip = slot->rtcp_peer_ip;
+        port = slot->rtcp_peer_port;
+    } else if (slot->rtp_peer_port && slot->rtp_peer_ip[0]) {
+        ip = slot->rtp_peer_ip;
+        port = (uint16_t)(slot->rtp_peer_port | 1u);
+    } else {
+        return 0;
+    }
+    if (slot->rtcp_udp) {
+        if (zn_udp_server_sendto(slot->rtcp_udp, ip, port, pkt, n) != ZN_OK) {
+            return 0;
+        }
+    } else if (slot->udp) {
+        if (zn_udp_server_sendto(slot->udp, ip, port, pkt, n) != ZN_OK) {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    if (first_report) {
+        zn_info("[GB28181 zms] first RTCP RR app=%s stream=%s -> %s:%u src_ssrc=%u lost=%u jitter=%u",
+                slot->app, slot->stream, ip, (unsigned)port, (unsigned)slot->rtcp_src_ssrc,
+                (unsigned)cumulative, (unsigned)(slot->rtcp_jitter_q4 >> 4));
+    }
+    return 1;
+}
+
+static uint64_t rtp_ps_rtcp_tick(void *user)
+{
+    zms_rtp_ps_server_slot *slot = (zms_rtp_ps_server_slot *)user;
+
+    if (!slot) {
+        return 0;
+    }
+    (void)rtp_ps_rtcp_send_rr(slot);
+    return (uint64_t)RTP_PS_RTCP_INTERVAL_MS;
+}
+
+/* 停 RTCP：必须先于关闭 udp/tcp 句柄，否则在途定时器会踩到已释放的槽位 */
+static void rtp_ps_rtcp_stop(zms_rtp_ps_server_slot *slot)
+{
+    if (!slot) {
+        return;
+    }
+    if (slot->rtcp_timer) {
+        zn_poller_timer_cancel((zn_poller_timer *)slot->rtcp_timer);
+        slot->rtcp_timer = NULL;
+    }
+    if (slot->rtcp_udp) {
+        zn_udp_server_stop(slot->rtcp_udp);
+        zn_udp_server_destroy(slot->rtcp_udp);
+        slot->rtcp_udp = NULL;
+    }
+}
+
+/* with_udp_rtcp：UDP 模式才需要单独监听 port+1（TCP 复用同一条连接） */
+static void rtp_ps_rtcp_start(zms_rtp_ps_server_slot *slot, int with_udp_rtcp)
+{
+    static const zn_udp_server_ops_t rtcp_ops = {rtp_ps_rtcp_on_udp};
+
+    if (!slot || !slot->poller) {
+        return;
+    }
+    slot->rtcp_local_ssrc = (0x4d535253u ^ ((uint32_t)slot->port << 8));
+    slot->rtcp_peer_ip[0] = '\0';
+    slot->rtcp_peer_port = 0;
+
+    if (with_udp_rtcp && slot->port && slot->port < 65535u) {
+        zn_udp_server_opts_t uopts;
+
+        memset(&uopts, 0, sizeof(uopts));
+        uopts.host = "0.0.0.0";
+        uopts.port = (uint16_t)(slot->port + 1u);
+        uopts.reuse = 1;
+        uopts.poller = slot->poller;
+        uopts.ops = &rtcp_ops;
+        uopts.user = slot;
+        slot->rtcp_udp = zn_udp_server_create(&uopts);
+        if (!slot->rtcp_udp || zn_udp_server_start(slot->rtcp_udp) != ZN_OK) {
+            /* 绑不上 port+1 不至于让整路点播失败：仍可从 RTP 端口发 RR */
+            zn_warn("[GB28181 zms] RTCP listen port=%u failed, RR will use RTP socket",
+                    (unsigned)(slot->port + 1u));
+            if (slot->rtcp_udp) {
+                zn_udp_server_destroy(slot->rtcp_udp);
+                slot->rtcp_udp = NULL;
+            }
+        } else {
+            zn_info("[GB28181 zms] RTCP listen port=%u (RTP %u) app=%s stream=%s",
+                    (unsigned)(slot->port + 1u), (unsigned)slot->port, slot->app, slot->stream);
+        }
+    }
+
+    slot->rtcp_timer =
+        zn_poller_do_delay(slot->poller, RTP_PS_RTCP_FIRST_MS, rtp_ps_rtcp_tick, slot);
+    if (!slot->rtcp_timer) {
+        zn_warn("[GB28181 zms] RTCP timer start failed app=%s stream=%s", slot->app, slot->stream);
+    }
 }
 
 static void rtp_ps_slot_destroy(zms_rtp_ps_server_slot *slot)
@@ -707,6 +1088,7 @@ static void rtp_ps_slot_destroy(zms_rtp_ps_server_slot *slot)
     if (!slot) {
         return;
     }
+    rtp_ps_rtcp_stop(slot);
     rtp_ps_reg_remove(slot);
     rtp_ps_tcp_session_close(slot);
     if (slot->tcp_srv) {
@@ -897,6 +1279,7 @@ zn_err_t zms_rtp_ps_server_open(const zms_rtp_ps_server_open_opts *opts,
     }
 
     rtp_ps_reg_add(slot);
+    rtp_ps_rtcp_start(slot, slot->tcp_mode == ZMS_RTP_PS_TCP_UDP);
     ++g_rtp_ps_session_no;
     zn_info("[GB28181 zms 2/6] openRtpServer #%u key=%s port=%u pt=%d mode=%s ssrc_filter=%s",
              g_rtp_ps_session_no, key, (unsigned)slot->port, slot->payload_type, mode_name,

@@ -65,7 +65,14 @@ static void ingest_es_ensure_audio(zms_live_ingest *ch, zms_codec_id codec, uint
 {
     zms_codec_id vc = ZMS_CODEC_INVALID;
 
-    if (!ch || !ch->source || ch->have_audio_cfg) {
+    if (!ch || !ch->source) {
+        return;
+    }
+    /* 与 AAC/G.711 入站一致：仅凭 have_audio_cfg 早退会漏掉 source_clear 后的
+     * 元数据重建（source->audio 已归零而标志仍为 1）。 */
+    if (ch->source->audio.ready && ch->source->audio.codec == codec) {
+        ch->have_audio_cfg = 1;
+        ch->source->has_audio = 1;
         return;
     }
     if (ch->source->has_video && ch->source->video.codec != ZMS_CODEC_INVALID) {
@@ -76,12 +83,12 @@ static void ingest_es_ensure_audio(zms_live_ingest *ch, zms_codec_id codec, uint
         return;
     }
     ch->have_audio_cfg = 1;
-    ch->source->has_audio = 1;
     zms_live_ingest_mark_real_audio(ch);
     ch->source->audio.codec = codec;
     ch->source->audio.ready = 1;
     ch->source->audio.sample_rate = rate > 0 ? (int)rate : 48000;
     ch->source->audio.channels = codec == ZMS_CODEC_OPUS ? 2 : 1;
+    ch->source->has_audio = 1;
     zms_media_timeline_set_audio(&ch->tl, codec, rate > 0 ? rate : 48000);
     zn_info("track audio: codec=%s rate=%u", zms_codec_name(codec), rate > 0 ? rate : 48000u);
 }

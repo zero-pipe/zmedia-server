@@ -23,6 +23,9 @@ struct zms_live_ingest {
     int owns_source;
     int have_video_cfg;
     int have_audio_cfg;
+    /* 最近一次 AAC 配置的采样率/声道，用于 source 被清空后重建音轨元数据 */
+    int aac_rate;
+    int aac_channels;
     int real_audio;        /**< 收到真实音轨配置/帧后停止补静音 */
     int mute_audio_active; /**< 已开始补静音 AAC */
     int mute_wait_started;

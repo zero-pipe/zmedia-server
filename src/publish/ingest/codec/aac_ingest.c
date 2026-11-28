@@ -42,6 +42,12 @@ static zn_err_t aac_write_one_au(zms_live_ingest *ch, const uint8_t *au, size_t 
     frame.codec = ZMS_CODEC_AAC;
     frame.track = ZMS_TRACK_AUDIO;
     live_ingest_write_frame(ch, &frame);
+    /* 帧能写进去却可能没有元数据：source_clear 会清掉 source->audio 与
+     * gop_queue 里的 ASC，而 have_audio_cfg 仍为 1。这里兜一层，保证
+     * has_audio 只在音轨元数据成立时才置位，media/info 不会报 invalid。 */
+    if (!ch->source->audio.ready || ch->source->audio.codec != ZMS_CODEC_AAC) {
+        (void)zms_live_ingest_ensure_aac_config(ch, 0, 0);
+    }
     ch->source->has_audio = 1;
     return ZN_OK;
 }
@@ -84,21 +90,45 @@ zn_err_t zms_live_ingest_set_aac_config_hex(zms_live_ingest *ch, const char *con
         ch->have_audio_cfg = 1;
         ch->source->has_audio = 1;
         (void)zms_audio_track_from_asc(&ch->source->audio, asc, asc_len);
+        if (ch->source->audio.sample_rate > 0) {
+            ch->aac_rate = ch->source->audio.sample_rate;
+        }
+        if (ch->source->audio.channels > 0) {
+            ch->aac_channels = ch->source->audio.channels;
+        }
     }
     return err;
 }
 
 zn_err_t zms_live_ingest_ensure_aac_config(zms_live_ingest *ch, int sample_rate, int channels)
 {
-    if (!ch || ch->have_audio_cfg) {
+    const zms_audio_track *cur;
+    int track_ok;
+
+    if (!ch || !ch->source) {
         return ZN_OK;
+    }
+    /* have_audio_cfg 表示“上游发过配置”，但 source_clear 只清 source->audio
+     * 和 gop_queue 的 ASC，不会回写它。因此必须同时确认音轨元数据仍在，
+     * 否则清流一次之后 audioCodec 会永久停在 invalid。 */
+    cur = &ch->source->audio;
+    track_ok = cur->ready && cur->codec != ZMS_CODEC_INVALID;
+    if (ch->have_audio_cfg && track_ok) {
+        return ZN_OK;
+    }
+    /* 参数缺省时沿用已知配置，避免重建出 44.1k/2 与真实码流不符。 */
+    if (sample_rate <= 0) {
+        sample_rate = ch->aac_rate > 0 ? ch->aac_rate : 16000;
+    }
+    if (channels <= 0) {
+        channels = ch->aac_channels > 0 ? ch->aac_channels : 1;
     }
     char hex[16];
     if (!zms_aac_build_config_hex(sample_rate, channels, hex, sizeof(hex))) {
         return ZN_ERR_INVALID;
     }
     zn_info("ingress: ensure AAC config=%s rate=%d ch=%d", hex, sample_rate, channels);
-    if (!ch->tl.audio_codec) {
+    if (ch->tl.audio_codec != ZMS_CODEC_AAC) {
         zms_media_timeline_set_audio(&ch->tl, ZMS_CODEC_AAC, (uint32_t)sample_rate);
     }
     return zms_live_ingest_set_aac_config_hex(ch, hex);
@@ -111,6 +141,10 @@ void zms_live_ingest_inject_mute_aac(zms_live_ingest *ch, uint32_t dts_ms)
     if (!ch || !ch->source || !ch->source->gop_queue) {
         return;
     }
+    /* 补静音帧同样要先立住 44.1k/2 的 AAC 轨，否则 media/info 无编码信息。 */
+    if (!ch->source->audio.ready || ch->source->audio.codec != ZMS_CODEC_AAC) {
+        (void)zms_live_ingest_ensure_aac_config(ch, 44100, 2);
+    }
     zms_frame_init(&frame);
     frame.data = (uint8_t *)(s_mute_aac_adts + 7); /* 跳过 7 字节 ADTS 头 */
     frame.size = sizeof(s_mute_aac_adts) - 7;
@@ -118,7 +152,7 @@ void zms_live_ingest_inject_mute_aac(zms_live_ingest *ch, uint32_t dts_ms)
     frame.codec = ZMS_CODEC_AAC;
     frame.track = ZMS_TRACK_AUDIO;
     live_ingest_write_frame(ch, &frame);
-    ch->source->has_audio = 1;
+    ch->source->has_audio = ch->source->audio.ready ? 1 : ch->source->has_audio;
 }
 
 zn_err_t zms_live_ingest_input_aac_es(zms_live_ingest *ch, const uint8_t *aac, size_t len,
@@ -142,17 +176,31 @@ zn_err_t zms_live_ingest_input_aac_es(zms_live_ingest *ch, const uint8_t *aac, s
         return ZN_OK;
     }
 
-    if (!ch->have_audio_cfg) {
+    /* 除“上游首次发配置”外，source 被清空（音频轨 ready=0）也要重新建立。 */
+    if (!ch->have_audio_cfg || !ch->source->audio.ready ||
+        ch->source->audio.codec != ZMS_CODEC_AAC) {
         int rate = 0;
         int chans = 0;
+        int from_adts = 0;
 
         if (len >= 7 && aac[0] == 0xff && (aac[1] & 0xf0) == 0xf0 &&
             zms_aac_adts_parse(aac, len, &rate, &chans)) {
-            (void)zms_live_ingest_ensure_aac_config(ch, rate, chans);
-        } else if (ch->source && ch->source->audio.ready) {
-            (void)zms_live_ingest_ensure_aac_config(ch, (int)ch->source->audio.sample_rate,
-                                                    (int)ch->source->audio.channels);
+            from_adts = 1;
+        } else if (ch->source->audio.ready && ch->source->audio.codec == ZMS_CODEC_AAC) {
+            rate = (int)ch->source->audio.sample_rate;
+            chans = (int)ch->source->audio.channels;
         }
+        /* GB28181 摄像机常把 AAC 以 PS 裸 ES（无 ADTS 头）推送。此前该分支不写
+         * source->audio.codec，media/info 会报 audioCodec=invalid、sampleRate=0。
+         * 统一走 ensure_aac_config：ADTS 解析到就用真实采样率，否则按摄像机常见
+         * 配置 16kHz/单声道兜底，至少让轨道元数据成立、FLV 出口能带 ASC。 */
+        if (!from_adts && rate <= 0 && ch->aac_rate > 0) {
+            rate = ch->aac_rate;
+        }
+        if (!from_adts && chans <= 0 && ch->aac_channels > 0) {
+            chans = ch->aac_channels;
+        }
+        (void)zms_live_ingest_ensure_aac_config(ch, rate, chans);
     }
 
     sample_rate =
