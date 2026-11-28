@@ -99,6 +99,44 @@ ZMS_API int zms_rtp_ps_server_payload_type(const zms_rtp_ps_server_slot *slot);
 
 typedef int (*zms_rtp_ps_server_visit_fn)(const char *key, zms_rtp_ps_server_slot *slot,
                                           void *user);
+
+/**
+ * 收流诊断快照：用于区分「摄像机/网络侧丢包」与「本地处理丢帧」。
+ *
+ * wire_pkts 在 RTP 过滤与 PS 解复用之前统计，代表链路上实际到达的包；
+ * seq_lost 由 RTP 序号跳变推算，是最可信的链路丢失指标（TCP 模式恒为 0）；
+ * frames/short_gap 这类是本地处理结果。判定方法：
+ *   - seq_lost 大 → 摄像机没发或网络/UDP 缓冲丢包，与我们无关；
+ *   - seq_lost 小但帧数少/最大间隔大 → 本地解复用或入站被拒，是流媒体侧问题。
+ */
+typedef struct zms_rtp_ps_server_diag {
+    char app[ZMS_APP_MAX];
+    char stream[ZMS_STREAM_MAX];
+    uint16_t port;
+    int tcp_mode;
+    unsigned long long wire_pkts;   /**< 到达的 RTP 包数（不含 RTCP，解复用前） */
+    unsigned long long wire_bytes;  /**< 到达字节数（含 RTCP） */
+    unsigned long long pt_mismatch;   /**< payload type 不符丢弃 */
+    unsigned long long ssrc_mismatch; /**< SSRC 不符丢弃 */
+    unsigned long long seq_lost;      /**< RTP 序号推出的链路丢包 */
+    unsigned long long seq_reorder;   /**< 乱序到达 */
+    unsigned long long seq_dup;       /**< 重复包 */
+    unsigned long long ps_lost_mark;  /**< RTP 层判定丢帧的 PS 包 */
+    unsigned long long frames_video;
+    unsigned long long frames_audio;
+    unsigned long long frames_rejected;
+    unsigned int ms_since_last_pkt; /**< 距最近一个 RTP 包的毫秒数 */
+    unsigned int max_gap_ms;        /**< 观测到的最长断包间隔 */
+    unsigned long long gap_200ms;   /**< 断包 >200ms 次数，两次取样作差得到窗口内卡顿数 */
+    unsigned long long gap_1s;      /**< 断包 >1s 次数，窗口内断流数 */
+    unsigned int last_seq;
+    double loss_pct; /**< seq_lost / (已收 + seq_lost) × 100 */
+} zms_rtp_ps_server_diag;
+
+/** 取样位收流诊断；slot 为 NULL 返回 0，否则填 out 并返回 1。 */
+ZMS_API int zms_rtp_ps_server_diag_get(const zms_rtp_ps_server_slot *slot,
+                                       zms_rtp_ps_server_diag *out);
+
 /**
  * 遍历所有已注册的槽位。
  * @param fn 回调；返回非 0 时提前终止。

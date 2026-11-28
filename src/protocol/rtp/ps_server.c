@@ -27,6 +27,11 @@
 #define ZMS_RTP_PS_RECV_BUF 65536
 #define ZMS_RTP_PS_TCP_ASM_INIT 65536
 
+/* 定义在文件后面的 RTCP 模块：收包路径先用到，这里前置声明。 */
+static void rtp_ps_rtcp_note_sr(zms_rtp_ps_server_slot *slot, const uint8_t *data, size_t len);
+static void rtp_ps_rtcp_learn_peer(zms_rtp_ps_server_slot *slot, const char *peer_ip,
+                                   uint16_t peer_port);
+
 typedef struct zms_rtp_ps_server_reg_entry {
     char key[256];
     zms_rtp_ps_server_slot *slot;
@@ -153,6 +158,49 @@ int zms_rtp_ps_server_foreach(zms_rtp_ps_server_visit_fn fn, void *user)
     return n;
 }
 
+int zms_rtp_ps_server_diag_get(const zms_rtp_ps_server_slot *slot, zms_rtp_ps_server_diag *out)
+{
+    uint64_t now_ms;
+    unsigned long long accounted;
+
+    if (!slot || !out) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    strncpy(out->app, slot->app, sizeof(out->app) - 1);
+    strncpy(out->stream, slot->stream, sizeof(out->stream) - 1);
+    out->port = slot->port;
+    out->tcp_mode = slot->tcp_mode;
+    out->wire_pkts = slot->diag_wire_pkts;
+    out->wire_bytes = slot->diag_wire_bytes;
+    out->pt_mismatch = slot->diag_pt_mismatch;
+    out->ssrc_mismatch = slot->diag_ssrc_mismatch;
+    out->seq_lost = slot->diag_seq_lost;
+    out->seq_reorder = slot->diag_seq_reorder;
+    out->seq_dup = slot->diag_seq_dup;
+    out->ps_lost_mark = slot->diag_ps_lost_mark;
+    out->frames_video = slot->diag_frames_video;
+    out->frames_audio = slot->diag_frames_audio;
+    out->frames_rejected = slot->diag_frames_rejected;
+    out->gap_200ms = slot->diag_gap_200ms;
+    out->gap_1s = slot->diag_gap_1s;
+    out->max_gap_ms = (unsigned int)(slot->diag_max_gap_ms > 0xffffffffu ? 0xffffffffu
+                                                                         : slot->diag_max_gap_ms);
+    out->last_seq = slot->diag_last_seq;
+    now_ms = zn_monotonic_ms();
+    if (slot->diag_last_rx_ms && now_ms > slot->diag_last_rx_ms) {
+        uint64_t gap = now_ms - slot->diag_last_rx_ms;
+
+        out->ms_since_last_pkt = (unsigned int)(gap > 0xffffffffu ? 0xffffffffu : gap);
+    }
+    /* 丢包率分母用「已收 + 丢失」：只统计真正经过序号校验的 RTP 包 */
+    accounted = (unsigned long long)slot->diag_wire_pkts + slot->diag_seq_lost;
+    if (accounted > 0) {
+        out->loss_pct = (double)slot->diag_seq_lost * 100.0 / (double)accounted;
+    }
+    return 1;
+}
+
 static void rtp_ps_slot_commit_publish(zms_rtp_ps_server_slot *slot)
 {
     zms_media_event_publish(slot->source, ZMS_ORIGIN_RTP_PS_PUSH);
@@ -205,6 +253,7 @@ static void rtp_ps_on_ps_frame(const zms_frame *frame, void *user)
     }
     rc = zms_live_ingest_input_frame(slot->ingress, frame);
     if (rc != ZN_OK) {
+        slot->diag_frames_rejected++;
         /* 收到 PS 却迟迟不发布，最常见就是这里被 capability/编码检查挡掉了。
          * 日志只打前两帧，避免持续失败时刷屏。 */
         if (slot->recv_pkts <= 3) {
@@ -214,6 +263,11 @@ static void rtp_ps_on_ps_frame(const zms_frame *frame, void *user)
                     (int)rc, slot->app, slot->stream);
         }
         return;
+    }
+    if (frame->track == ZMS_TRACK_VIDEO) {
+        slot->diag_frames_video++;
+    } else if (frame->track == ZMS_TRACK_AUDIO) {
+        slot->diag_frames_audio++;
     }
     if (frame->track == ZMS_TRACK_VIDEO && frame->keyframe) {
         rtp_ps_slot_finish_publish(slot);
@@ -270,6 +324,7 @@ static int rtp_ps_payload_packet(void *param, const void *packet, int bytes, uin
         return 0;
     }
     if (flags & RTP_PAYLOAD_FLAG_PACKET_LOST) {
+        slot->diag_ps_lost_mark++;
         return 0;
     }
     return zms_mpegps_demuxer_feed(slot->ps_demuxer, (const uint8_t *)packet, (size_t)bytes) ==
@@ -397,33 +452,73 @@ static void rtp_ps_feed_rtp_packet(zms_rtp_ps_server_slot *slot, const uint8_t *
                                    const char *peer_ip, uint16_t peer_port, int is_first_raw)
 {
     zms_rtp_packet rtp;
+    uint64_t now_ms;
 
     if (!slot || !data || len < ZMS_RTP_HDR_SIZE) {
         return;
     }
+    /* ── 线缆级统计：先于一切过滤，回答「链路上到底来了什么」 ──────────
+     * 与后面的丢帧/拒收统计对照，就能区分是摄像机没发/网络丢了，还是
+     * 本地解复用与入站策略丢了。 */
+    now_ms = zn_monotonic_ms();
+    slot->diag_wire_bytes += (uint64_t)len;
+    if (zms_rtp_is_rtcp(data, len)) {
+        /* RTCP 只计入字节数。断流间隔必须按 RTP 算：若把保活 RTCP 也算进来，
+         * 视频已经停了而 RTCP 还在跑时，ms_since_last_pkt 会一直显示很小。 */
+        rtp_ps_rtcp_note_sr(slot, data, len);
+        rtp_ps_rtcp_learn_peer(slot, peer_ip, peer_port);
+        return;
+    }
+    /* ── RTP 到达间隔：周期性变大即对端暂停推流或链路抖动 ─────────────── */
+    if (slot->diag_last_rx_ms && now_ms > slot->diag_last_rx_ms) {
+        uint64_t gap = now_ms - slot->diag_last_rx_ms;
+
+        if (gap > slot->diag_max_gap_ms) {
+            slot->diag_max_gap_ms = gap;
+        }
+        /* 计数式指标可以两次取样作差，比「历史最大值」更适合判定一段时间内的卡顿 */
+        if (gap > 200) {
+            slot->diag_gap_200ms++;
+        }
+        if (gap > 1000) {
+            slot->diag_gap_1s++;
+        }
+    }
+    slot->diag_last_rx_ms = now_ms;
+    slot->diag_wire_pkts++;
     if (is_first_raw) {
         zn_debug(
             "[GB28181 zms 4/6] first RTP/PS TCP from %s:%u len=%zu app=%s stream=%s expect_pt=%d",
             peer_ip ? peer_ip : "?", (unsigned)peer_port, len, slot->app, slot->stream,
             slot->payload_type);
     }
-    if (zms_rtp_is_rtcp(data, len)) {
-        /* 对端的 RTCP（SR/RR/SDES/BYE）。我们只需要 SR 里的 NTP 时间点来填
-         * RR 的 LSR/DLSR，其余字段不回灌。UU 之前这里是直接 return，导致
-         * 回出去的 RR 的 lsr/dlsr 恒为 0，部分摄像机据此判定平台没在接收。 */
-        zms_rtcp_sr sr;
-
-        if (zms_rtcp_parse_sr(data, len, &sr) == ZN_OK) {
-            slot->rtcp_last_sr_lsr = (sr.ntp_sec << 16) | (sr.ntp_frac >> 16);
-            slot->rtcp_last_sr_us = zn_monotonic_ms() * 1000u;
-            slot->rtcp_last_sr_valid = 1;
-        }
-        return;
-    }
     if (zms_rtp_parse(data, len, &rtp) != ZN_OK) {
         return;
     }
+    /* RTP 序号连续性：跨 16 位回绕比较。跳变是链路丢包最直接的证据
+     * （TCP 传输理论上不丢，但设备侧应用层仍可能漏发）。 */
+    {
+        uint16_t last = (uint16_t)slot->diag_last_seq;
+        int32_t delta = (int32_t)rtp.hdr.seq - (int32_t)last;
+
+        if (!slot->diag_seq_valid) {
+            slot->diag_seq_valid = 1;
+        } else if (delta == 0) {
+            slot->diag_seq_dup++;
+        } else if (delta < 0) {
+            delta += 65536;
+            if (delta > 32768) {
+                slot->diag_seq_reorder++;
+            } else if (delta > 1) {
+                slot->diag_seq_lost += (uint64_t)(delta - 1);
+            }
+        } else if (delta > 1) {
+            slot->diag_seq_lost += (uint64_t)(delta - 1);
+        }
+        slot->diag_last_seq = rtp.hdr.seq;
+    }
     if (slot->payload_type >= 0 && rtp.hdr.pt != (uint8_t)slot->payload_type) {
+        slot->diag_pt_mismatch++;
         if (slot->recv_pkts <= 3) {
             zn_debug("[GB28181 zms] drop RTP pt=%u expect=%d app=%s stream=%s",
                       (unsigned)rtp.hdr.pt, slot->payload_type, slot->app, slot->stream);
@@ -431,6 +526,7 @@ static void rtp_ps_feed_rtp_packet(zms_rtp_ps_server_slot *slot, const uint8_t *
         return;
     }
     if (slot->enable_ssrc_filter && rtp.hdr.ssrc != slot->ssrc_filter) {
+        slot->diag_ssrc_mismatch++;
         if (slot->recv_pkts <= 3) {
             zn_debug("[GB28181 zms] drop RTP ssrc=%u filter=%u app=%s stream=%s",
                       (unsigned)rtp.hdr.ssrc, (unsigned)slot->ssrc_filter, slot->app, slot->stream);

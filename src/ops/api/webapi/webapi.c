@@ -423,6 +423,7 @@ static size_t handle_get_api_list(char *body, size_t body_cap)
                             "\"/index/api/rtp/connect\","
                             "\"/index/api/rtp/close\","
                             "\"/index/api/rtp/list\","
+                            "\"/index/api/rtp/diag\","
                             "\"/index/api/record/load\","
                             "\"/index/api/record/download\","
                             "\"/index/api/record/delete\","
@@ -739,6 +740,10 @@ size_t zms_web_api_handle(zn_tcp_session *tcp, const char *method, const char *p
         }
         *http_status = 200;
         return n;
+    }
+
+    if (strcmp(path, "/index/api/rtp/diag") == 0) {
+        return webapi_handle_rtp_diag(&q, body, body_cap, http_status);
     }
 
     if (strcmp(path, "/index/api/record/load") == 0) {

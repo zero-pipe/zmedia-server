@@ -71,6 +71,79 @@ size_t webapi_handle_rtp_list(zms_webapi_json_buf *jb)
     return jb->len;
 }
 
+typedef struct zms_webapi_rtp_ps_diag_ctx {
+    zms_webapi_json_buf *jb;
+    int first;
+    const char *app;
+    const char *stream;
+    int matched;
+} zms_webapi_rtp_ps_diag_ctx;
+
+static int rtp_ps_diag_visit(const char *key, zms_rtp_ps_server_slot *slot, void *user)
+{
+    zms_webapi_rtp_ps_diag_ctx *ctx = (zms_webapi_rtp_ps_diag_ctx *)user;
+    zms_rtp_ps_server_diag d;
+
+    (void)key;
+    if (!ctx || !ctx->jb || !slot) {
+        return 0;
+    }
+    /* 带 app/stream 时只返回命中的那一槽；不带则返回全部 */
+    if (ctx->app[0] && strcmp(ctx->app, zms_rtp_ps_server_app(slot)) != 0) {
+        return 0;
+    }
+    if (ctx->stream[0] && strcmp(ctx->stream, zms_rtp_ps_server_stream(slot)) != 0) {
+        return 0;
+    }
+    if (!zms_rtp_ps_server_diag_get(slot, &d)) {
+        return 0;
+    }
+    ctx->matched = 1;
+    if (!ctx->first && webapi_jb_append(ctx->jb, ",") != 0) {
+        return -1;
+    }
+    ctx->first = 0;
+    if (webapi_jb_append(
+            ctx->jb,
+            "{\"app\":\"%s\",\"stream\":\"%s\",\"port\":%u,\"tcp_mode\":%d,"
+            "\"wire_pkts\":%llu,\"wire_bytes\":%llu,\"seq_lost\":%llu,\"loss_pct\":%.3f,"
+            "\"seq_reorder\":%llu,\"seq_dup\":%llu,\"pt_mismatch\":%llu,"
+            "\"ssrc_mismatch\":%llu,\"ps_lost_mark\":%llu,\"frames_video\":%llu,"
+            "\"frames_audio\":%llu,\"frames_rejected\":%llu,\"last_seq\":%u,"
+            "\"ms_since_last_pkt\":%u,\"max_gap_ms\":%u,\"gap_200ms\":%llu,\"gap_1s\":%llu}",
+            d.app, d.stream, (unsigned)d.port, d.tcp_mode, d.wire_pkts, d.wire_bytes, d.seq_lost,
+            d.loss_pct, d.seq_reorder, d.seq_dup, d.pt_mismatch, d.ssrc_mismatch, d.ps_lost_mark,
+            d.frames_video, d.frames_audio, d.frames_rejected, d.last_seq, d.ms_since_last_pkt,
+            d.max_gap_ms, d.gap_200ms, d.gap_1s) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+size_t webapi_handle_rtp_diag(const zms_webapi_query_map *q, char *body, size_t body_cap,
+                              int *http_status)
+{
+    zms_webapi_json_buf jb = {body, body_cap, 0};
+    zms_webapi_rtp_ps_diag_ctx ctx;
+
+    *http_status = 200;
+    ctx.jb = &jb;
+    ctx.first = 1;
+    ctx.app = q->app[0] ? q->app : "";
+    ctx.stream = q->stream[0] ? q->stream : (q->stream_id[0] ? q->stream_id : "");
+    ctx.matched = 0;
+    if (webapi_jb_append(&jb, "{\"code\":0,\"data\":[") != 0) {
+        *http_status = 500;
+        return 0;
+    }
+    zms_rtp_ps_server_foreach(rtp_ps_diag_visit, &ctx);
+    if (webapi_jb_append(&jb, "]}") != 0) {
+        *http_status = 500;
+        return 0;
+    }
+    return jb.len;
+}
+
 size_t webapi_handle_rtp_open(const zms_webapi_query_map *q, const zms_web_api_opts *opts,
                                      char *body, size_t body_cap, int *http_status)
 {

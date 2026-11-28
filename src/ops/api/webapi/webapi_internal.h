@@ -112,6 +112,8 @@ size_t webapi_handle_rtp_connect(const zms_webapi_query_map *q, const zms_web_ap
 size_t webapi_handle_rtp_close(const zms_webapi_query_map *q, char *body, size_t body_cap,
                                int *http_status);
 size_t webapi_handle_rtp_list(zms_webapi_json_buf *jb);
+size_t webapi_handle_rtp_diag(const zms_webapi_query_map *q, char *body, size_t body_cap,
+                              int *http_status);
 
 size_t webapi_handle_proxy_add(const zms_webapi_query_map *q, const zms_web_api_opts *opts,
                                char *body, size_t body_cap, int *http_status);

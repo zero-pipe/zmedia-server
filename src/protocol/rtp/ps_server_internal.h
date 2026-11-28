@@ -78,6 +78,28 @@ struct zms_rtp_ps_server_slot {
     int auth_enable_mp4;
     unsigned recv_pkts;
     unsigned raw_udp_pkts;
+
+    /* ── 收流诊断（区分「摄像机/网络丢包」与「本地处理丢帧」）──────────
+     * wire_* 在 RTP 过滤与 PS 解复用之前计数，等价于「网线到了什么」；
+     * 后面的 seq_lost/seq_reorder 来自 RTP 序号分析，是链路上真实丢失；
+     * frame_* 是本地解复用之后的结果。两者对比即可判定问题在哪一侧。 */
+    uint64_t diag_wire_pkts;     /**< 到达本槽位的 UDP/RTP 包总数（含 RTCP） */
+    uint64_t diag_wire_bytes;    /**< 到达字节总数 */
+    uint64_t diag_pt_mismatch;   /**< payload type 不符被丢弃 */
+    uint64_t diag_ssrc_mismatch; /**< SSRC 不符被丢弃 */
+    uint64_t diag_seq_lost;      /**< 序号跳变推算出的丢包总数 */
+    uint64_t diag_seq_reorder;   /**< 乱序到达 */
+    uint64_t diag_seq_dup;       /**< 重复到达 */
+    uint64_t diag_ps_lost_mark;  /**< RTP 层标记 PACKET_LOST 的 PS 包 */
+    uint64_t diag_frames_video;
+    uint64_t diag_frames_audio;
+    uint64_t diag_frames_rejected; /**< 入站被 capability/编码检查拒绝 */
+    uint64_t diag_last_rx_ms;      /**< 最近一次收到 RTP 的时刻（monotonic ms） */
+    uint64_t diag_max_gap_ms;      /**< 观测到的最长「无包间隔」 */
+    uint64_t diag_gap_200ms;       /**< 无包间隔 >200ms 的次数（卡顿事件计数） */
+    uint64_t diag_gap_1s;          /**< 无包间隔 >1s 的次数（断流事件计数） */
+    uint32_t diag_last_seq;        /**< 上一包序号（用于丢包/乱序判定） */
+    int diag_seq_valid;
 };
 
 zms_rtp_ps_server_slot *zms_rtp_ps_server_slot_from_udp(zn_udp_server *udp);
