@@ -20,6 +20,8 @@
 #include "zn/platform.h"
 #include "zn/util/timer.h"
 #include "zn/util/log.h"
+#include "zb/os/sync.h"
+#include "zb/os/atomic.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,13 +41,35 @@ typedef struct zms_rtp_ps_server_reg_entry {
 } zms_rtp_ps_server_reg_entry;
 
 /*
- * 全局注册表用单链表，加/删/查都不加锁。前提是这些操作都发生在同一个
- * “信令 poller”线程（GB28181 的 openRtpServer/close 由信令驱动，串行执行）。
- * 若将来允许跨线程增删，这里必须补锁——但找 slot 的读路径在 UDP/TCP 收包
- * 回调里也很热，加锁会带来争用，故保持单线程假设并把它显式记在这里。
+ * 全局注册表用单链表。rtp/open、rtp/close 从 HTTP WebAPI 进入，而 HTTP 由多个
+ * poller 线程并发处理（poller_pool），此外 SIP 信令线程也可能增删，因此**增删查
+ * 必须互斥**，否则并发改写链表会撕裂指针、让 find 返回已释放的野 slot，进而在
+ * close 拆 socket 时踩已释放内存（Windows 上表现为 0xc0000374 堆损坏 / close_fd
+ * 写非法指针）。这里用一把可重入全局锁串行化所有注册表访问；数据面收包走
+ * slot 的 user 指针、不查表，故不增加逐包开销。
  */
 static zms_rtp_ps_server_reg_entry *g_rtp_ps_registry;
 static unsigned g_rtp_ps_session_no;
+static zb_mutex *g_rtp_ps_reg_mu;
+
+/* 懒初始化可重入锁（CAS 保证多线程首次并发访问也只创建一次）。 */
+static zb_mutex *rtp_ps_reg_mu(void)
+{
+    zb_mutex *m = g_rtp_ps_reg_mu;
+
+    if (m) {
+        return m;
+    }
+    m = zb_mutex_create(ZB_MUTEX_RECURSIVE);
+    if (!m) {
+        return NULL;
+    }
+    if (!zb_atomic_cas_ptr((void *volatile *)&g_rtp_ps_reg_mu, NULL, m)) {
+        /* 另一线程抢先安装，丢弃自己创建的 */
+        zb_mutex_destroy(m);
+    }
+    return g_rtp_ps_reg_mu;
+}
 
 static void rtp_ps_reg_add(zms_rtp_ps_server_slot *slot)
 {
@@ -60,26 +84,35 @@ static void rtp_ps_reg_add(zms_rtp_ps_server_slot *slot)
     }
     strncpy(e->key, slot->key, sizeof(e->key) - 1);
     e->slot = slot;
-    e->next = g_rtp_ps_registry;
-    g_rtp_ps_registry = e;
+    {
+        zb_mutex *mu = rtp_ps_reg_mu();
+        if (mu) zb_mutex_lock(mu);
+        e->next = g_rtp_ps_registry;
+        g_rtp_ps_registry = e;
+        if (mu) zb_mutex_unlock(mu);
+    }
 }
 
 static void rtp_ps_reg_remove(zms_rtp_ps_server_slot *slot)
 {
     zms_rtp_ps_server_reg_entry **pp = &g_rtp_ps_registry;
+    zb_mutex *mu;
 
     if (!slot) {
         return;
     }
+    mu = rtp_ps_reg_mu();
+    if (mu) zb_mutex_lock(mu);
     while (*pp) {
         if ((*pp)->slot == slot) {
             zms_rtp_ps_server_reg_entry *dead = *pp;
             *pp = dead->next;
             free(dead);
-            return;
+            break;
         }
         pp = &(*pp)->next;
     }
+    if (mu) zb_mutex_unlock(mu);
 }
 
 /* 注册表键：vhost/app/stream 归一化拼串。空 vhost 用 ZLM 约定的 "__defaultVhost__"，
@@ -97,25 +130,38 @@ void zms_rtp_ps_server_make_key(const char *vhost, const char *app, const char *
 
 zms_rtp_ps_server_slot *zms_rtp_ps_server_find_by_key(const char *key)
 {
+    zms_rtp_ps_server_slot *out = NULL;
+    zb_mutex *mu;
+
     if (!key || !key[0]) {
         return NULL;
     }
+    mu = rtp_ps_reg_mu();
+    if (mu) zb_mutex_lock(mu);
     for (zms_rtp_ps_server_reg_entry *e = g_rtp_ps_registry; e; e = e->next) {
         if (strcmp(e->key, key) == 0) {
-            return e->slot;
+            out = e->slot;
+            break;
         }
     }
-    return NULL;
+    if (mu) zb_mutex_unlock(mu);
+    return out;
 }
 
 zms_rtp_ps_server_slot *zms_rtp_ps_server_slot_from_udp(zn_udp_server *udp)
 {
+    zms_rtp_ps_server_slot *out = NULL;
+    zb_mutex *mu = rtp_ps_reg_mu();
+
+    if (mu) zb_mutex_lock(mu);
     for (zms_rtp_ps_server_reg_entry *e = g_rtp_ps_registry; e; e = e->next) {
         if (e->slot && e->slot->udp == udp) {
-            return e->slot;
+            out = e->slot;
+            break;
         }
     }
-    return NULL;
+    if (mu) zb_mutex_unlock(mu);
+    return out;
 }
 
 zms_media_source *zms_rtp_ps_server_source(const zms_rtp_ps_server_slot *slot)
@@ -1204,11 +1250,60 @@ static void rtp_ps_slot_destroy(zms_rtp_ps_server_slot *slot)
     free(slot);
 }
 
+/* 加锁按键摘除并返回 slot（从注册表移除，转移所有权）。找不到返回 NULL。 */
+static zms_rtp_ps_server_slot *rtp_ps_reg_take_by_key(const char *key)
+{
+    zms_rtp_ps_server_reg_entry **pp = &g_rtp_ps_registry;
+    zms_rtp_ps_server_slot *out = NULL;
+    zb_mutex *mu;
+
+    if (!key || !key[0]) {
+        return NULL;
+    }
+    mu = rtp_ps_reg_mu();
+    if (mu) zb_mutex_lock(mu);
+    while (*pp) {
+        if (strcmp((*pp)->key, key) == 0) {
+            zms_rtp_ps_server_reg_entry *dead = *pp;
+            out = dead->slot;
+            *pp = dead->next;
+            free(dead);
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+    if (mu) zb_mutex_unlock(mu);
+    return out;
+}
+
 /* 关闭并释放槽位（对外 API）。关闭顺序在 rtp_ps_slot_destroy 内固定为：
  * 先摘注册表 → 断连接 → 停监听 → 释放装配缓冲 → 拆媒体端点 → free。 */
 void zms_rtp_ps_server_close(zms_rtp_ps_server_slot *slot)
 {
+    zb_mutex *mu;
+
+    if (!slot) {
+        return;
+    }
+    /* 持锁销毁：与 add/find 串行，且内部 reg_remove 复用可重入锁。 */
+    mu = rtp_ps_reg_mu();
+    if (mu) zb_mutex_lock(mu);
     rtp_ps_slot_destroy(slot);
+    if (mu) zb_mutex_unlock(mu);
+}
+
+/* 按键关闭：先在锁内把 slot 从注册表摘除，再销毁。这样多个线程并发 close 同一 key
+ * 时只有一个能摘到 slot，杜绝重复销毁；也避免 find→close 之间被别的线程抢先释放。
+ * 返回 1 表示命中并已销毁，0 表示无此 key。 */
+int zms_rtp_ps_server_close_by_key(const char *key)
+{
+    zms_rtp_ps_server_slot *slot = rtp_ps_reg_take_by_key(key);
+
+    if (!slot) {
+        return 0;
+    }
+    zms_rtp_ps_server_close(slot);
+    return 1;
 }
 
 zn_err_t zms_rtp_ps_server_connect(zn_poller *poller, const char *vhost, const char *app,
