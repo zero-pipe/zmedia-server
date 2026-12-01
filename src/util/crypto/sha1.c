@@ -103,6 +103,7 @@ void zms_sha1_final(zms_sha1_ctx *ctx, uint8_t digest[20])
 {
     uint8_t finalcount[8];
     uint8_t c = 0x80;
+    uint8_t zero = 0x00;
     int i;
 
     if (!ctx || !digest) {
@@ -110,11 +111,12 @@ void zms_sha1_final(zms_sha1_ctx *ctx, uint8_t digest[20])
     }
 
     for (i = 0; i < 8; ++i) {
-        finalcount[i] = (uint8_t)((ctx->count[(i >= 4) ? 1 : 0] >> ((3 - (i & 3)) * 8)) & 255);
+        // 64 位消息长度按大端写入：高 32 位(count[1])在前、低 32 位(count[0])在后。
+        finalcount[i] = (uint8_t)((ctx->count[(i >= 4) ? 0 : 1] >> ((3 - (i & 3)) * 8)) & 255);
     }
     zms_sha1_update(ctx, &c, 1);
     while ((ctx->count[0] & 504) != 448) {
-        zms_sha1_update(ctx, &c, 1);
+        zms_sha1_update(ctx, &zero, 1);
     }
     zms_sha1_update(ctx, finalcount, 8);
 
