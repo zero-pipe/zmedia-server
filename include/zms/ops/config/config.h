@@ -241,12 +241,6 @@ typedef struct zms_hook_config {
     int keepalive_interval_sec;
     /** 直播 MP4 切片落盘通知（对齐 ZLM on_record_mp4） */
     char on_record_mp4[ZMS_CFG_HOOK_URL_MAX];
-    /** 云存储节点自注册（on_storage_started）：上报节点地址/端口/容量，留空不发 */
-    char on_storage_started[ZMS_CFG_HOOK_URL_MAX];
-    /** 云存储节点心跳（on_storage_keepalive）：周期重发注册体，留空不发 */
-    char on_storage_keepalive[ZMS_CFG_HOOK_URL_MAX];
-    /** PS 槽位封口通知（on_record_ps）：平台据此登记云存储记录 */
-    char on_record_ps[ZMS_CFG_HOOK_URL_MAX];
     /** 留空表示不过滤；rtsp/rtmp */
     char stream_changed_schemas[ZMS_CFG_SCHEMA_FILTER_MAX];
 } zms_hook_config;
@@ -335,26 +329,6 @@ typedef struct zms_gb28181_platform_config {
 } zms_gb28181_platform_config;
 
 /* ════════════════════════════════════════════════════════════════════════════
- * [storage] 云存储宿主配置（zstorage 进程内链 libzms 时使用）
- * ════════════════════════════════════════════════════════════════════════════ */
-typedef struct zms_storage_config {
-    int enable;
-    char dir[ZMS_CFG_PATH_MAX];
-    int capacity_gb;
-    int retention_days;
-    int slot_size_mb;
-    int index_kb;
-    int free_watermark_pct;
-    int flush_kb;
-    int flush_ms;
-    int slot_max_second;
-    int seal_margin_mb;
-    int gap_seal_ms;
-    char pull_host[128];
-    int pull_port;
-} zms_storage_config;
-
-/* ════════════════════════════════════════════════════════════════════════════
  * 顶层聚合：zms_config
  * ════════════════════════════════════════════════════════════════════════════ */
 typedef struct zms_config {
@@ -375,7 +349,6 @@ typedef struct zms_config {
     zms_onvif_config onvif;
     zms_gb28181_config gb28181;
     zms_gb28181_platform_config gb28181_platform;
-    zms_storage_config storage;
 } zms_config;
 
 /* ── API ─────────────────────────────────────────────────────────────────── */

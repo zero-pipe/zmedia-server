@@ -94,6 +94,7 @@ static void http_flv_fallback_route_handle(zms_http_session *hs, const zms_http_
     char app[ZMS_APP_MAX];
     char stream[ZMS_STREAM_MAX];
     uint64_t seek_ms = 0;
+    uint64_t end_ms = 0;
 
     if (strcmp(req->method, "GET") != 0) {
         zms_http_response_send_error(hs, 405, "Method Not Allowed");
@@ -115,7 +116,12 @@ static void http_flv_fallback_route_handle(zms_http_session *hs, const zms_http_
         zms_http_session_stop_stream(hs);
     }
     if (zms_media_source_is_vod(src)) {
-        zms_http_vod_flv_start(hs, src, app, stream, seek_ms, zms_http_req_header(req, "Range"));
+        (void)zms_http_route_query_ms(req->path, "end", &end_ms);
+        zms_http_vod_flv_start(hs, src, app, stream, seek_ms, end_ms,
+                               zms_http_req_header(req, "Range"),
+                               zms_http_req_is_ws_upgrade(req)
+                                   ? zms_http_req_header(req, "Sec-WebSocket-Key")
+                                   : NULL);
     } else {
         zms_http_live_flv_start(hs, src, app, stream,
                             zms_http_req_is_ws_upgrade(req)

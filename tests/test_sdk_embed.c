@@ -14,7 +14,6 @@
 int main(void)
 {
     zms_config cfg;
-    zms_hook_config *hook;
     zms_vod_config vod;
     zms_rtp_ps_source_started_fn ps_cb = NULL;
     zms_web_api_host_dispatch_fn api_cb = NULL;
@@ -22,13 +21,8 @@ int main(void)
     memset(&cfg, 0, sizeof(cfg));
     zms_config_default(&cfg);
     zms_vod_config_apply(&cfg); /* 初始化进程级 VOD 配置快照（含 playback_app） */
-    hook = &cfg.hook;
 
     /* 新 SDK 字段存在且默认值安全（空 URL = 不通知）。 */
-    if (hook->on_storage_started[0] || hook->on_storage_keepalive[0] || hook->on_record_ps[0]) {
-        fprintf(stderr, "default storage hooks must be empty\n");
-        return 1;
-    }
     if (strcmp(cfg.record.playback_app, "playback") != 0) {
         fprintf(stderr, "default playback_app must be 'playback'\n");
         return 1;
@@ -40,10 +34,10 @@ int main(void)
     }
 
     /* 取函数地址即验证这些符号在 libzms 中可解析（静态/共享构建均适用）。 */
-    zms_webhook_set_storage_stats(NULL, NULL);
-    zms_webhook_storage_started(&cfg, NULL); /* NULL ports -> 空操作 */
-    zms_webhook_start_storage_keepalive(&cfg, NULL);
-    zms_webhook_on_record_ps("ch", 0, 0, 0, 0, 0, NULL, 0);
+    if (zms_webhook_post_json("http://127.0.0.1/hook", "{}") != -1) {
+        fprintf(stderr, "post_json before init must fail\n");
+        return 1;
+    }
     zms_rtp_ps_server_set_source_started_cb(ps_cb, NULL);
     zms_web_api_set_host_dispatch(api_cb, NULL);
     zms_vod_set_slot_resolver(NULL);

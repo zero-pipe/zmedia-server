@@ -135,6 +135,7 @@ void zms_http_response_send_bytes_buf(zms_http_session *hs, int status, const ch
                                       zn_buf *body);
 
 void zms_http_route_parse_flv_path(const char *path, char *app, char *stream, uint64_t *seek_ms);
+int zms_http_route_query_ms(const char *path, const char *key, uint64_t *out);
 /** 直播 HTTP-TS {app}/{stream}.ts（排除 HLS 分片 {stream}.{N}.ts）*/
 void zms_http_request_vhost(const zms_http_request *req, char *out, size_t cap);
 int zms_http_route_parse_live_ts_path(const char *path, char *app, char *stream);
@@ -159,7 +160,8 @@ void zms_http_live_flv_start(zms_http_session *hs, zms_media_source *src, const 
 void zms_http_live_ts_start(zms_http_session *hs, zms_media_source *src, const char *app,
                             const char *stream);
 void zms_http_vod_flv_start(zms_http_session *hs, zms_media_source *src, const char *app,
-                            const char *stream, uint64_t seek_ms, const char *range_hdr);
+                            const char *stream, uint64_t seek_ms, uint64_t end_ms,
+                            const char *range_hdr, const char *ws_key);
 void zms_http_vod_mp4_handle(zms_http_session *hs, zms_media_source *src, const char *app,
                             const char *stream, const char *range_hdr, int head_only);
 

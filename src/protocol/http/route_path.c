@@ -35,6 +35,23 @@ static int parse_query_uint64(const char *query, const char *key, uint64_t *out)
     return 1;
 }
 
+/* 从完整请求路径（含 ?query）里取毫秒整数参数；供 FLV VOD 的 end= 等使用。 */
+int zms_http_route_query_ms(const char *path, const char *key, uint64_t *out)
+{
+    const char *q;
+    uint64_t v;
+
+    if (!path || !key || !out) {
+        return 0;
+    }
+    q = strchr(path, '?');
+    if (!q || !parse_query_uint64(q + 1, key, &v)) {
+        return 0;
+    }
+    *out = v;
+    return 1;
+}
+
 /* 同 parse_query_uint64，但按“秒浮点”解析并 +0.5 四舍五入到毫秒——seek 参数
  * 常带小数秒（如 t=12.34），直接转整数会丢掉亚秒精度导致 seek 落点偏移。 */
 static int parse_query_double_ms(const char *query, const char *key, uint64_t *out)

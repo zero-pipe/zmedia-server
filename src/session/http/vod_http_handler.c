@@ -15,6 +15,8 @@
 #include "session/http/session_internal.h"
 #include "zn/platform.h"
 #include "zms/protocol/http/route.h"
+#include "zms/protocol/http/websocket/framer.h"
+#include "zms/protocol/http/websocket/handshake.h"
 #include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "zms/core/event.h"
 #include "zms/core/stream/hub.h"
@@ -159,7 +161,7 @@ static void vod_flv_cache_build_blocking(void *user)
 
 static void zms_http_vod_flv_start_transcode(zms_http_session *hs, zms_media_source *src,
                                              const char *app, const char *stream, uint64_t seek_ms,
-                                             const char *range_hdr);
+                                             uint64_t end_ms, const char *ws_key);
 
 static void vod_flv_cache_build_on_io(void *user)
 {
@@ -181,7 +183,7 @@ static void vod_flv_cache_build_on_io(void *user)
     } else {
         uint64_t seek = vod_flv_resolve_seek_ms(job->src, job->app, job->stream, job->seek_ms,
                                                 job->range_hdr[0] ? job->range_hdr : NULL);
-        zms_http_vod_flv_start_transcode(job->hs, job->src, job->app, job->stream, seek, NULL);
+        zms_http_vod_flv_start_transcode(job->hs, job->src, job->app, job->stream, seek, 0, NULL);
     }
     zms_http_session_async_release(job->hs);
     free(job);
@@ -189,7 +191,7 @@ static void vod_flv_cache_build_on_io(void *user)
 
 static void zms_http_vod_flv_start_transcode(zms_http_session *hs, zms_media_source *src,
                                              const char *app, const char *stream, uint64_t seek_ms,
-                                             const char *range_hdr)
+                                             uint64_t end_ms, const char *ws_key)
 {
     zn_poller *pol;
     uint64_t vod_dur_ms = 0;
@@ -225,6 +227,16 @@ static void zms_http_vod_flv_start_transcode(zms_http_session *hs, zms_media_sou
     if (!vod_dur_ms) {
         vod_dur_ms = zms_vod_probe_duration_ms(app, stream);
     }
+    /* end(ms) 为源媒体时间；缺省/越界按片尾。结束早于起点时至少留 1s 窗口。 */
+    if (end_ms > 0 && vod_dur_ms > 0 && end_ms > vod_dur_ms) {
+        end_ms = vod_dur_ms;
+    }
+    if (end_ms == 0) {
+        end_ms = vod_dur_ms;
+    }
+    if (end_ms > 0 && end_ms <= play_ms) {
+        end_ms = vod_dur_ms > play_ms ? vod_dur_ms : play_ms + 1000u;
+    }
     vcfg = zms_vod_play_lane_video_config(hs->vod_lane, &vcfg_len);
     acfg = zms_vod_play_lane_audio_config(hs->vod_lane, &acfg_len);
     hs->vod_muxer =
@@ -247,14 +259,17 @@ static void zms_http_vod_flv_start_transcode(zms_http_session *hs, zms_media_sou
         zms_vod_flv_muxer_configure(hs->vod_muxer, vcfg, vcfg_len, acfg, acfg_len, vod_dur_ms);
         zms_vod_flv_muxer_set_index_view(hs->vod_muxer, flv_view);
         zms_vod_flv_muxer_set_http_realtime_pace(hs->vod_muxer, 1);
+        zms_vod_flv_muxer_set_end_ms(hs->vod_muxer, end_ms);
         zms_vod_flv_muxer_seek(hs->vod_muxer,
                                play_ms > UINT32_MAX ? UINT32_MAX : (uint32_t)play_ms);
     }
     zms_vod_flv_muxer_bind_poller(hs->vod_muxer, pol);
     zms_vod_flv_muxer_bind_source(hs->vod_muxer, src);
     hs->source = src;
-    zn_info("HTTP-FLV vod play: app=%s stream=%s seek=%llu ms dur=%llu ms", app, stream,
-             (unsigned long long)play_ms, (unsigned long long)vod_dur_ms);
+    hs->flv_end_ms = end_ms;
+    zn_info("HTTP-FLV vod play: app=%s stream=%s seek=%llu ms end=%llu ms dur=%llu ms", app,
+             stream, (unsigned long long)play_ms, (unsigned long long)end_ms,
+             (unsigned long long)vod_dur_ms);
 
     {
 
@@ -280,28 +295,48 @@ static void zms_http_vod_flv_start_transcode(zms_http_session *hs, zms_media_sou
                  "Access-Control-Allow-Origin: *\r\n"
                  "Accept-Ranges: none\r\n"
                  "X-Vod-Duration-Ms: %llu\r\n"
-                 "X-Vod-Seek-Query: start=<ms>|seek=<sec>\r\n\r\n",
+                 "X-Vod-Seek-Query: start=<ms>|end=<ms>|seek=<sec>\r\n\r\n",
                  (unsigned long long)vod_dur_ms);
-    zn_tcp_session_send(hs->tcp, hdr, (size_t)n);
+    if (ws_key && ws_key[0]) {
+        char accept[40];
+        char wshdr[256];
+
+        if (zms_ws_handshake_accept(ws_key, accept, sizeof(accept)) != 0) {
+            zms_http_response_send_error(hs, 400, "Bad Request");
+            return;
+        }
+        n = (int)zms_ws_handshake_response(wshdr, sizeof(wshdr), accept);
+        if (n <= 0) {
+            zms_http_response_send_error(hs, 500, "Internal Server Error");
+            return;
+        }
+        hs->ws_mode = 1;
+        zn_tcp_session_send(hs->tcp, wshdr, (size_t)n);
+        hs->play_event = "ws-flv";
+    } else {
+        zn_tcp_session_send(hs->tcp, hdr, (size_t)n);
+    }
 
     zms_http_flv_emit_header_and_stream(hs, src->has_audio, src->has_video, vod_flv_start_hdr,
                                         hs->vod_muxer);
 }
 
 void zms_http_vod_flv_start(zms_http_session *hs, zms_media_source *src, const char *app,
-                            const char *stream, uint64_t seek_ms, const char *range_hdr)
+                            const char *stream, uint64_t seek_ms, uint64_t end_ms,
+                            const char *range_hdr, const char *ws_key)
 {
     zn_poller *pol;
     char flv_cache[512];
     char disk_flv[512];
+    int ws = ws_key && ws_key[0];
 
     if (!hs || !src) {
         zms_http_response_send_error(hs, 404, "Not Found");
         return;
     }
 
-    /* 磁盘原生 .flv：直接 Range/文件下发（ZLMediaKit 路径），避免 demux→remux + Accept-Ranges: none */
-    if (zms_vod_stream_is_native_flv_file(stream) &&
+    /* 指定 end 或 WS-FLV 时不能直接下发整文件/整缓存，走 remux（截止点/帧封装）。 */
+    if (!ws && end_ms == 0 && zms_vod_stream_is_native_flv_file(stream) &&
         zms_vod_resolve_file_path(app, stream, disk_flv, sizeof(disk_flv))) {
         if (!seek_ms && range_hdr && range_hdr[0]) {
             seek_ms = vod_flv_resolve_seek_ms(src, app, stream, 0, range_hdr);
@@ -319,7 +354,7 @@ void zms_http_vod_flv_start(zms_http_session *hs, zms_media_source *src, const c
      *   4. 同步构建缓存（线程池不可用的兜底）；
      *   5. 都不行 —— 实时转码直推。 */
     pol = hs->tcp ? zn_tcp_session_poller(hs->tcp) : NULL;
-    if (pol && zms_vod_flv_cache_path(app, stream, flv_cache, sizeof(flv_cache))) {
+    if (!ws && end_ms == 0 && pol && zms_vod_flv_cache_path(app, stream, flv_cache, sizeof(flv_cache))) {
         if (zms_vod_flv_cache_valid(app, stream)) {
             zms_http_response_send_vod_flv_file(hs, src, flv_cache, range_hdr, seek_ms);
             return;
@@ -353,7 +388,7 @@ void zms_http_vod_flv_start(zms_http_session *hs, zms_media_source *src, const c
     }
 
     seek_ms = vod_flv_resolve_seek_ms(src, app, stream, seek_ms, range_hdr);
-    zms_http_vod_flv_start_transcode(hs, src, app, stream, seek_ms, NULL);
+    zms_http_vod_flv_start_transcode(hs, src, app, stream, seek_ms, end_ms, ws_key);
 }
 
 static void http_vod_hls_attach_play(zms_http_session *hs, zms_media_source *src,
@@ -980,12 +1015,14 @@ static void vod_flv_route_handle(zms_http_session *hs, const zms_http_request *r
     char app[ZMS_APP_MAX];
     char stream[ZMS_STREAM_MAX];
     uint64_t seek_ms = 0;
+    uint64_t end_ms = 0;
 
     if (strcmp(req->method, "GET") != 0) {
         zms_http_response_send_error(hs, 405, "Method Not Allowed");
         return;
     }
     zms_http_route_parse_flv_path(req->path, app, stream, &seek_ms);
+    (void)zms_http_route_query_ms(req->path, "end", &end_ms);
     if (!app[0] || !stream[0]) {
         zms_http_response_send_error(hs, 400, "Bad Request");
         return;
@@ -1000,7 +1037,11 @@ static void vod_flv_route_handle(zms_http_session *hs, const zms_http_request *r
         hs->state == ZMS_HTTP_SESSION_STATE_HLS_SENDING) {
         zms_http_session_stop_stream(hs);
     }
-    zms_http_vod_flv_start(hs, src, app, stream, seek_ms, zms_http_req_header(req, "Range"));
+    zms_http_vod_flv_start(hs, src, app, stream, seek_ms, end_ms,
+                           zms_http_req_header(req, "Range"),
+                           zms_http_req_is_ws_upgrade(req)
+                               ? zms_http_req_header(req, "Sec-WebSocket-Key")
+                               : NULL);
 }
 
 static const zms_http_route_ops k_vod_flv_route = {
