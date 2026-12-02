@@ -287,9 +287,6 @@ static void webrtc_whip_post(zms_http_session *hs, const zms_http_request *req)
             zms_http_response_send_error(hs, 403, "Forbidden");
             return;
         }
-        if (sess->source) {
-            sess->source->enable_mp4 = dec.enable_mp4;
-        }
     }
     whip_send_answer(hs, sess, req->body, req->body_len);
 }

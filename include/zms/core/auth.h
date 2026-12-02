@@ -55,7 +55,6 @@ typedef struct zms_auth_request {
 /** 鉴权结论 */
 typedef struct zms_auth_decision {
     int allow;      /**< 1=允许，0=拒绝 */
-    int enable_mp4; /**< 仅推流有效：1=启动直播 MP4 录制（由 token 声明决定） */
 } zms_auth_decision;
 
 /**

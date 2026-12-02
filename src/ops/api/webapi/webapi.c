@@ -18,7 +18,6 @@
 #include "zms/core/event.h"
 #include "zms/device/onvif/onvif.h"
 #include "zms/vod/io/source.h"
-#include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "ops/api/webapi/onvif_api.h"
 #include "ops/api/webapi/device_api.h"
 #include "ops/api/webapi/gb28181_api.h"

@@ -17,7 +17,7 @@
 #include "zms/protocol/http/route.h"
 #include "zms/protocol/http/websocket/framer.h"
 #include "zms/protocol/http/websocket/handshake.h"
-#include "zms/egress/recorder/egress_mp4_recorder.h"
+#include "zms/vod/io/path_guard.h"
 #include "zms/core/event.h"
 #include "zms/core/stream/hub.h"
 #include "zms/util/thread_pool.h"
@@ -959,7 +959,7 @@ static void record_file_mp4_route_handle(zms_http_session *hs, const zms_http_re
     }
     /* 即便没有 ".."，也再校验规范化后确实落在录像根目录下，防止符号链接/
      * 畸形路径绕过上面的字面检查。 */
-    if (!zms_mp4_recorder_path_under_root(disk)) {
+    if (!zms_vod_path_under_root(disk)) {
         zms_http_response_send_error(hs, 403, "Forbidden");
         return;
     }

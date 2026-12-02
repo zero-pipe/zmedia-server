@@ -5,7 +5,7 @@
 #include "zms/protocol/http/route.h"
 #include "zms/protocol/http/session_api.h"
 #include "zms/ops/api/webapi/webapi.h"
-#include "zms/egress/recorder/egress_mp4_recorder.h"
+#include "zms/vod/io/path_guard.h"
 #include "zn/net/socket.h"
 #include "zn/net/tcp_server.h"
 
@@ -124,7 +124,7 @@ static int try_handle_download_file(zms_http_session *hs, const zms_http_request
     char path_only[512];
     char query[1024];
     char secret[128];
-    char file_path[ZMS_CFG_PATH_MAX];
+    char file_path[512];
     const char *qmark;
     size_t plen;
 
@@ -160,7 +160,7 @@ static int try_handle_download_file(zms_http_session *hs, const zms_http_request
                                     strlen("{\"code\":-100,\"msg\":\"auth failed\"}"));
         return 1;
     }
-    if (!file_path[0] || !zms_mp4_recorder_path_under_root(file_path)) {
+    if (!file_path[0] || !zms_vod_path_under_root(file_path)) {
         zms_http_response_send_json(
             hs, 200, "{\"code\":-300,\"msg\":\"invalid file_path\"}",
             strlen("{\"code\":-300,\"msg\":\"invalid file_path\"}"));

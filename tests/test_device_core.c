@@ -85,33 +85,19 @@ int main(void)
     zms_device_core_sync_live();
     CHECK(zms_device_core_get_key("", "live", "cam2", &ch) != 0);
 
-    /* 录像索引：文件名即起录时间 */
+    /* 本地录像索引已移出 zms：查询恒为空（由 zstorage 提供录像业务）。 */
     {
         zms_device_record_list *rl;
         zms_device_record_entry re;
         int64_t off = 0;
-        FILE *fp;
-
-        zms_device_core_set_record_root("device_core_record_tmp");
-        (void)TEST_MKDIR("device_core_record_tmp");
-        (void)TEST_MKDIR("device_core_record_tmp/cam1");
-        (void)TEST_MKDIR("device_core_record_tmp/cam1/2026-11-09");
-        fp = fopen("device_core_record_tmp/cam1/2026-11-09/20261109100000.mp4", "wb");
-        CHECK(fp != NULL);
-        fputs("stub", fp);
-        fclose(fp);
 
         rl = zms_device_record_query("34020000001320000001", "2026-11-09T10:00:00",
                                      "2026-11-09T10:00:10");
         CHECK(rl != NULL);
-        CHECK(zms_device_record_list_count(rl) == 1);
-        CHECK(strcmp(zms_device_record_list_at(rl, 0)->channel_id, "34020000001320000001") == 0);
+        CHECK(zms_device_record_list_count(rl) == 0);
         zms_device_record_list_free(rl);
         CHECK(zms_device_record_pick("34020000001320000001", "2026-11-09T10:00:02",
-                                     "2026-11-09T10:00:08", &re, &off) == 0);
-        CHECK(off == 2000);
-        remove("device_core_record_tmp/cam1/2026-11-09/20261109100000.mp4");
-        zms_device_core_set_record_root("");
+                                     "2026-11-09T10:00:08", &re, &off) != 0);
     }
 
     /* 配置通道删除 */

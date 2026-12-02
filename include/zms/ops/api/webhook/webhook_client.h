@@ -9,7 +9,7 @@
  * HTTP WebHook 事件通知（对应 ZLMediaKit on_* 通知子集，供 Java/WVP 对接）。
  *
  * 只做**通知**：on_stream_changed / on_stream_none_reader / on_play_stop /
- * on_server_started / on_record_mp4。全部以非阻塞 HTTP POST 在主 poller 上完成，
+ * on_server_started。全部以非阻塞 HTTP POST 在主 poller 上完成，
  * 不占线程、不做 DNS、不阻塞事件循环。
  *
  * 推流/播放鉴权**不属于本模块**：业务鉴权在上游 web 后台完成并签发 token，
@@ -58,11 +58,6 @@ ZMS_API void zms_webhook_on_play_stop(const zms_media_tuple *tuple, const char *
                                       uint64_t duration_ms);
 /** 无人观看（响应可含 "close":true 触发关流） */
 ZMS_API void zms_webhook_on_none_reader(const zms_media_tuple *tuple);
-
-/** 直播 MP4 切片完成通知（on_record_mp4） */
-ZMS_API void zms_webhook_on_record_mp4(const char *app, const char *stream, const char *file_name,
-                                       const char *file_path, const char *folder, int64_t file_size,
-                                       int64_t start_time, float time_len);
 
 /* ── 通用投递（宿主业务自定义通知） ─────────────────────────────────────── */
 

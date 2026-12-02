@@ -294,10 +294,6 @@ static const zms_cfg_field k_record[] = {
     {"file_repeat", "fileRepeat", ZMS_CFG_F_BOOL, OFF(record, file_repeat), 0, NULL},
     {"playback_app", "playbackApp", ZMS_CFG_F_STR, OFF(record, playback_app),
      STSZ(record, playback_app), NULL},
-    {"mp4_max_second", "mp4MaxSecond", ZMS_CFG_F_INT, OFF(record, mp4_max_second), 0, NULL},
-    {"max_total_mb", "maxTotalMb", ZMS_CFG_F_INT, OFF(record, max_total_mb), 0, NULL},
-    {"free_space_check_mb", "freeSpaceCheckMb", ZMS_CFG_F_INT, OFF(record, free_space_check_mb), 0,
-     NULL},
     {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
 
 /* [play] 所有字段属于 play.pacing */
@@ -344,7 +340,6 @@ static const zms_cfg_field k_hook[] = {
     {"on_stream_none_reader", NULL, ZMS_CFG_F_STR, HOFF(on_stream_none_reader),
      HSSZ(on_stream_none_reader), NULL},
     {"on_play_stop", NULL, ZMS_CFG_F_STR, HOFF(on_play_stop), HSSZ(on_play_stop), NULL},
-    {"on_record_mp4", NULL, ZMS_CFG_F_STR, HOFF(on_record_mp4), HSSZ(on_record_mp4), NULL},
     {"stream_changed_schemas", NULL, ZMS_CFG_F_STR, HOFF(stream_changed_schemas),
      HSSZ(stream_changed_schemas), NULL},
     {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
@@ -425,8 +420,6 @@ static const zms_cfg_field k_gb28181[] = {
     {"keepalive_interval", "keepaliveInterval", ZMS_CFG_F_INT,
      OFF(gb28181, keepalive_interval), 0, NULL},
     {"channels", NULL, ZMS_CFG_F_STR, OFF(gb28181, channels), STSZ(gb28181, channels), NULL},
-    {"record_root", "recordRoot", ZMS_CFG_F_STR, OFF(gb28181, record_root),
-     STSZ(gb28181, record_root), NULL},
     {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
 
 /* [gb28181_platform] */
@@ -592,9 +585,6 @@ void zms_config_default(zms_config *cfg)
     strncpy(cfg->record.playback_app, "playback", sizeof(cfg->record.playback_app) - 1);
     strncpy(cfg->record.root, "./www/record", sizeof(cfg->record.root) - 1);
     cfg->record.file_repeat = 0;
-    cfg->record.mp4_max_second = 180;
-    cfg->record.max_total_mb = 0;
-    cfg->record.free_space_check_mb = 0;
 
     /* [ssl] */
     cfg->ssl.verify_peer = 1;

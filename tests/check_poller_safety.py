@@ -44,7 +44,7 @@ FORBIDDEN = [
 
 ALLOW_FILES = {
     "webhook_client.c", "dns_cache.c", "http_client.c", "thread_pool.c",
-    "egress_mp4_recorder.c", "egress_segment_recorder.c",
+    "egress_segment_recorder.c",
     "zms_server.c", "gb_playback.c", "poller_drain.c",
     "config.c",  # 启动时加载配置（主线程），非 poller
 }

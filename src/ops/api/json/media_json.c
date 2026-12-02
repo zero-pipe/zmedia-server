@@ -122,7 +122,6 @@ int zms_json_append_media_item(zms_json_buf *jb, zms_media_source *s, int *first
             "\"audioCodec\":\"%s\","
             "\"originType\":%d,"
             "\"originTypeStr\":\"%s\","
-            "\"isRecordingMP4\":%s,"
             "\"isRecordingHLS\":%s,"
             "\"video\":%s,"
             "\"audio\":%s",
@@ -140,7 +139,6 @@ int zms_json_append_media_item(zms_json_buf *jb, zms_media_source *s, int *first
             s->has_video ? zms_codec_name(s->video.codec) : "",
             s->has_audio ? zms_codec_name(s->audio.codec) : "", s->publish_origin,
             zms_media_origin_str(s->publish_origin),
-            s->mp4_recorder ? "true" : "false",
             zms_media_source_segment_rec_get(s, ZMS_SEGMENT_REC_HLS) ? "true" : "false",
             s->has_video ? "true" : "false", s->has_audio ? "true" : "false") != 0) {
         return -1;
@@ -205,7 +203,6 @@ int zms_json_write_media_info(zms_json_buf *jb, zms_media_source *s,
             "\"audioCodec\":\"%s\","
             "\"originType\":%d,"
             "\"originTypeStr\":\"%s\","
-            "\"isRecordingMP4\":%s,"
             "\"isRecordingHLS\":%s,"
             "\"video\":%s,"
             "\"audio\":%s",
@@ -223,7 +220,6 @@ int zms_json_write_media_info(zms_json_buf *jb, zms_media_source *s,
             s->has_video ? zms_codec_name(s->video.codec) : "",
             s->has_audio ? zms_codec_name(s->audio.codec) : "", s->publish_origin,
             zms_media_origin_str(s->publish_origin),
-            s->mp4_recorder ? "true" : "false",
             zms_media_source_segment_rec_get(s, ZMS_SEGMENT_REC_HLS) ? "true" : "false",
             s->has_video ? "true" : "false", s->has_audio ? "true" : "false") != 0) {
         return -1;

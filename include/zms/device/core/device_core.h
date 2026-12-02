@@ -135,15 +135,11 @@ ZMS_API int zms_device_core_any_cap(unsigned caps);
 /** 所有通道能力的并集（能力宣告 / 运维诊断）。 */
 ZMS_API unsigned zms_device_core_caps(void);
 
-/** 设置录像根目录（进程级；通常来自 [record] root 或 GB28181.record_root）。 */
-ZMS_API void zms_device_core_set_record_root(const char *root);
-/** @return 当前录像根目录（内部静态缓冲，借用，勿释放/长期持有）。 */
-ZMS_API const char *zms_device_core_record_root(void);
-
 /**
- * 按通道 + 时间范围查询录像（文件名即起录时间，mtime 为结束时间）。
+ * 按通道 + 时间范围查询录像。
+ * 本地录像索引已移出 zms（由 zstorage 提供），此接口仅保留信令兼容：恒返回空列表。
  * @param channel_id 通道 id 或 gb_id
- * @return 结果列表（调用方用 zms_device_record_list_free 释放）；通道/根目录无效返回 NULL
+ * @return 结果列表（调用方用 zms_device_record_list_free 释放）
  */
 ZMS_API zms_device_record_list *zms_device_record_query(const char *channel_id,
                                                         const char *start_time,

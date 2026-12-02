@@ -4,7 +4,6 @@
  */
 #include "protocol/srt/server_internal.h"
 #include "zms/core/auth.h"
-#include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "zms/core/event.h"
 #include "zms/play/dispatch.h"
 #include "zn/util/log.h"
@@ -86,7 +85,6 @@ int zms_srt_session_begin_publish(zms_srt_session *s, const char *app, const cha
         return -1;
     }
 
-    s->source->enable_mp4 = dec.enable_mp4;
     if (srt_publish_attach(s) != 0) {
         zms_live_ingest_destroy(s->ingress);
         s->ingress = NULL;
@@ -126,11 +124,8 @@ void zms_srt_session_finish_publish(zms_srt_session *s)
     }
     zms_media_event_publish(s->source, ZMS_ORIGIN_SRT_PUSH);
     zms_media_source_set_publisher(s->source, s, zms_srt_session_publisher_kick);
-    if (s->source->enable_mp4) {
-        (void)zms_mp4_recorder_start(s->source, s->poller);
-    }
-    zn_info("SRT #%d publish start: app=%s stream=%s stream_id=%s enable_mp4=%d", s->session_no,
-             s->app, s->stream, s->source->stream, s->source->enable_mp4);
+    zn_info("SRT #%d publish start: app=%s stream=%s stream_id=%s", s->session_no, s->app,
+             s->stream, s->source->stream);
 }
 
 static void srt_session_feed_ts(zms_srt_session *s, const uint8_t *buf, int n)

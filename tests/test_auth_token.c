@@ -29,11 +29,9 @@ static int test_verify(const zms_auth_request *req, zms_auth_decision *dec, void
     g_seen_action = (int)req->action;
     zms_auth_params_copy(req->params, g_seen_params, sizeof(g_seen_params));
     dec->allow = 0;
-    dec->enable_mp4 = 0;
     if (zms_auth_param_get(req->params, "token", token, sizeof(token)) == 0 &&
         strcmp(token, "good") == 0) {
         dec->allow = 1;
-        dec->enable_mp4 = 1;
         return 0;
     }
     return 0;
@@ -93,7 +91,6 @@ static int test_disabled_allows(void)
     req.stream = "s";
     /* 未启用时不管 token 都对，且不调用 verifier */
     CHECK(zms_auth_check(&req, &dec) == 1);
-    CHECK(dec.enable_mp4 == 0);
     CHECK(g_verify_calls == 0);
     CHECK(strcmp(zms_auth_token_param(), "token") == 0);
     return 0;
@@ -139,13 +136,11 @@ static int test_verifier_decision(void)
     req.params = "token=good";
     CHECK(zms_auth_check(&req, &dec) == 1);
     CHECK(dec.allow == 1);
-    CHECK(dec.enable_mp4 == 1);
     CHECK(g_seen_action == ZMS_AUTH_ACTION_PUBLISH);
 
     req.params = "token=bad";
     CHECK(zms_auth_check(&req, &dec) == 0);
     CHECK(dec.allow == 0);
-    CHECK(dec.enable_mp4 == 0);
 
     req.params = NULL;
     CHECK(zms_auth_check(&req, &dec) == 0);

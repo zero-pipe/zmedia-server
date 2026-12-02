@@ -264,7 +264,6 @@ static int builtin_verify(const zms_auth_request *req, zms_auth_decision *dec, v
         return -1;
     }
     dec->allow = 0;
-    dec->enable_mp4 = 0;
     if (req->action != ZMS_AUTH_ACTION_PUBLISH) {
         dec->allow = 1;
         return 0;
@@ -285,23 +284,19 @@ int zms_auth_check(const zms_auth_request *req, zms_auth_decision *dec)
     zms_auth_decision *out = dec ? dec : &local;
 
     out->allow = 1;
-    out->enable_mp4 = 0;
     if (!req || !g_opt.enable) {
         return 1;
     }
     if (g_verify) {
         out->allow = 0;
-        out->enable_mp4 = 0;
         if (g_verify(req, out, g_verify_user) != 0) {
             out->allow = 0;
-            out->enable_mp4 = 0;
         }
         return out->allow ? 1 : 0;
     }
     if (g_tokens_ready) {
         if (builtin_verify(req, out, NULL) != 0) {
             out->allow = 0;
-            out->enable_mp4 = 0;
         }
         return out->allow ? 1 : 0;
     }

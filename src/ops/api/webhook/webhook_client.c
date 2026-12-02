@@ -64,7 +64,6 @@ typedef struct zms_hook_host {
 static zms_hook_host g_hosts[ZMS_HOOK_HOST_MAX];
 static int g_host_count;
 
-static void json_escape_path(const char *in, char *out, size_t out_cap);
 
 /* ── JSON 拼装 ───────────────────────────────────────────────────────────── */
 
@@ -878,132 +877,12 @@ void zms_webhook_on_none_reader(const zms_media_tuple *tuple)
     hook_queue(g_hook.on_stream_none_reader, body, tuple, 1);
 }
 
-static void json_escape_path(const char *in, char *out, size_t out_cap)
-{
-    size_t o = 0;
-
-    if (!out || out_cap == 0) {
-        return;
-    }
-    out[0] = '\0';
-    if (!in) {
-        return;
-    }
-    for (; *in && o + 2 < out_cap; ++in) {
-        char c = *in;
-
-        if (c == '\\') {
-            out[o++] = '/';
-        } else if (c == '"') {
-            if (o + 3 >= out_cap) {
-                break;
-            }
-            out[o++] = '\\';
-            out[o++] = '"';
-        } else {
-            out[o++] = c;
-        }
-    }
-    out[o] = '\0';
-}
-
-static int record_file_to_http_rel(const char *file_path, char *out, size_t out_cap)
-{
-    char norm[ZMS_CFG_PATH_MAX];
-    const char *p;
-    size_t i;
-
-    if (!file_path || !file_path[0] || !out || out_cap == 0) {
-        return 0;
-    }
-    strncpy(norm, file_path, sizeof(norm) - 1);
-    norm[sizeof(norm) - 1] = '\0';
-    for (i = 0; norm[i]; ++i) {
-        if (norm[i] == '\\') {
-            norm[i] = '/';
-        }
-    }
-    p = strstr(norm, "/record/");
-    if (p) {
-        p += 1; /* "record/..." */
-    } else if (strncmp(norm, "record/", 7) == 0) {
-        p = norm;
-    } else if (strncmp(norm, "./record/", 9) == 0) {
-        p = norm + 2;
-    } else {
-        return 0;
-    }
-    if (strstr(p, "..") != NULL) {
-        return 0;
-    }
-    return (size_t)snprintf(out, out_cap, "%s", p) < out_cap;
-}
-
-void zms_webhook_on_record_mp4(const char *app, const char *stream, const char *file_name,
-                               const char *file_path, const char *folder, int64_t file_size,
-                               int64_t start_time, float time_len)
-{
-    char *body;
-    char esc_name[256];
-    char esc_path[ZMS_CFG_PATH_MAX];
-    char esc_folder[ZMS_CFG_PATH_MAX];
-    char esc_url[ZMS_CFG_URL_MAX];
-    char rel[ZMS_CFG_PATH_MAX];
-    char url[ZMS_CFG_URL_MAX];
-    size_t len = 0;
-    int n;
-
-    if (!g_webhook_initialized || !g_hook.on_record_mp4[0]) {
-        return;
-    }
-    body = body_alloc();
-    if (!body) {
-        return;
-    }
-    json_escape_path(file_name ? file_name : "", esc_name, sizeof(esc_name));
-    json_escape_path(file_path ? file_path : "", esc_path, sizeof(esc_path));
-    json_escape_path(folder ? folder : "", esc_folder, sizeof(esc_folder));
-    url[0] = '\0';
-    esc_url[0] = '\0';
-    if (record_file_to_http_rel(file_path, rel, sizeof(rel)) && g_play_host[0] && g_play_http_port) {
-        n = snprintf(url, sizeof(url), "http://%s:%u/%s", g_play_host, g_play_http_port, rel);
-        if (n > 0 && (size_t)n < sizeof(url)) {
-            json_escape_path(url, esc_url, sizeof(esc_url));
-        }
-    }
-    n = snprintf(body, ZMS_HOOK_BODY_MAX,
-                 "{\"app\":\"%s\",\"stream\":\"%s\",\"file_name\":\"%s\",\"file_path\":\"%s\","
-                 "\"folder\":\"%s\",\"file_size\":%lld,\"start_time\":%lld,\"time_len\":%.3f",
-                 app ? app : "", stream ? stream : "", esc_name, esc_path, esc_folder,
-                 (long long)file_size, (long long)start_time, (double)time_len);
-    if (n < 0 || (size_t)n >= ZMS_HOOK_BODY_MAX) {
-        free(body);
-        return;
-    }
-    len = (size_t)n;
-    if (esc_url[0]) {
-        n = snprintf(body + len, ZMS_HOOK_BODY_MAX - len, ",\"url\":\"%s\",\"play_url\":\"%s\"",
-                     esc_url, esc_url);
-        if (n < 0 || (size_t)n >= ZMS_HOOK_BODY_MAX - len) {
-            free(body);
-            return;
-        }
-        len += (size_t)n;
-    }
-    if (json_append_common(body, ZMS_HOOK_BODY_MAX, &len, ",") != 0 ||
-        (size_t)snprintf(body + len, ZMS_HOOK_BODY_MAX - len, "}") >= ZMS_HOOK_BODY_MAX - len) {
-        free(body);
-        return;
-    }
-    hook_queue(g_hook.on_record_mp4, body, NULL, 0);
-}
-
 /* ── 生命周期 ────────────────────────────────────────────────────────────── */
 
 /** 在 init 线程把每个已配置钩子 URL 的主机名解析成 IP（poller 上不再 DNS）。 */
 static void resolve_hook_hosts(void)
 {
-    const char *urls[6];
+    const char *urls[5];
     int n = 0;
 
     urls[n++] = g_hook.on_stream_changed;
@@ -1011,7 +890,6 @@ static void resolve_hook_hosts(void)
     urls[n++] = g_hook.on_play_stop;
     urls[n++] = g_hook.on_server_started;
     urls[n++] = g_hook.on_server_keepalive;
-    urls[n++] = g_hook.on_record_mp4;
 
     g_host_count = 0;
     for (int i = 0; i < n; ++i) {
