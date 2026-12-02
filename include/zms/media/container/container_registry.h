@@ -38,6 +38,7 @@ typedef enum zms_container_id {
     ZMS_CONTAINER_MP4,              /**< ISO BMFF / MP4 文件 */
     ZMS_CONTAINER_MKV,              /**< Matroska / WebM 文件 */
     ZMS_CONTAINER_FLV_FILE,         /**< FLV 文件（VOD） */
+    ZMS_CONTAINER_ZSLOT,            /**< zstorage 预分配槽位（内含 MPEG-PS；宿主自注册） */
 } zms_container_id;
 
 /** 容器包的类型标签，用于 zms_container_packet.kind */
@@ -120,6 +121,8 @@ typedef struct zms_container_demuxer_ops {
     zn_err_t (*seek)(void *ctx, int64_t *seek_ms);
     /** 返回文件总时长（毫秒）；不支持可 NULL */
     uint64_t (*duration_ms)(void *ctx);
+    /** 宿主自定义容器：从 demuxer 实例读取赛道 codec（追加字段，保持既有初始化兼容） */
+    void (*codecs)(void *ctx, zms_codec_id *video, zms_codec_id *audio);
 } zms_container_demuxer_ops;
 
 /** 返回容器格式的可读名称；id 越界时返回 "invalid" */

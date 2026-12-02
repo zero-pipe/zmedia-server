@@ -92,6 +92,9 @@ struct zms_http_session {
     int ws_mode;
     uint8_t *send_buf;
     size_t send_cap;
+    /* 云存储宿主回放扩展（追加末尾，不改变既有字段偏移；zstorage 的 flv_vod.c 使用） */
+    uint64_t flv_end_ms;
+    uint64_t flv_last_data_ms;
 };
 
 struct zms_http_server {

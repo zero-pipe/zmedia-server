@@ -1,4 +1,5 @@
 #include "poller_internal.h"
+#include "poller_watchdog_internal.h"
 #include "zn/poller/poller.h"
 #include "zn/platform.h"
 #include "zn/util/log.h"
@@ -18,6 +19,7 @@ void zn_poller_task_init(zn_poller *p)
     p->owner_thread = 0;
     zn_poller_timer_init(p);
     zn_poller_load_init(p);
+    zn_poller_watchdog_init(p);
 }
 
 void zn_poller_task_fini(zn_poller *p)
@@ -51,8 +53,7 @@ void zn_poller_drain_tasks(zn_poller *p)
 
     while (list) {
         zn_poller_task *next = list->next;
-        if (list->fn)
-            list->fn(list->user);
+        zn_poller_invoke_task(p, list->fn, list->user);
         free(list);
         list = next;
     }
@@ -64,7 +65,7 @@ zn_err_t zn_poller_async_impl(zn_poller *p, zn_poller_task_fn fn, void *user, in
         return ZN_ERR_INVALID;
 
     if (may_sync && p->owner_thread != 0 && p->owner_thread == zb_thread_self_id()) {
-        fn(user);
+        zn_poller_invoke_task(p, fn, user);
         return ZN_OK;
     }
 
@@ -116,7 +117,8 @@ void zn_poller_assert_owner(const zn_poller *p, const char *what)
                  what ? what : "?", (const void *)p,
                  (unsigned long long)zb_thread_self_id(),
                  (unsigned long long)p->owner_thread);
-        assert(0);
+        /* 必须与 NDEBUG 无关：Release 下 assert 会被编译掉，门禁就失效了。 */
+        abort();
     }
 #else
     (void)p;

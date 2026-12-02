@@ -45,6 +45,16 @@ ZMS_API size_t zms_web_api_handle(zn_tcp_session *tcp, const char *method,
                                   const char *path_with_query, const zms_web_api_opts *opts,
                                   int *http_status, char *body, size_t body_cap);
 
+/**
+ * 宿主（云存储节点）自定义 API 分派：在鉴权通过之后、内置路由之前调用。
+ * @param fn 回调；返回 >0 表示已写响应（body/http_status），zms 直接返回；
+ *           返回 0 表示未处理，继续内置路由。回调运行在 HTTP session 的 poller 线程。
+ */
+typedef size_t (*zms_web_api_host_dispatch_fn)(void *user, const char *method, const char *path,
+                                                const char *query, int *http_status, char *body,
+                                                size_t body_cap);
+ZMS_API void zms_web_api_set_host_dispatch(zms_web_api_host_dispatch_fn fn, void *user);
+
 /** 记录单调时钟启动时间，供 health/statistic 计算 uptime（服务启动时调用一次）。 */
 ZMS_API void zms_web_api_note_boot(void);
 

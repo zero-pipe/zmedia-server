@@ -482,6 +482,16 @@ size_t webapi_handle_get_webrtc_clients(zms_webapi_json_buf *jb);
 size_t webapi_handle_stop_webrtc_client(const zms_webapi_query_map *q, zms_webapi_json_buf *jb);
 #endif
 
+/* 宿主自定义 API 分派（云存储节点等；在鉴权之后、内置路由之前） */
+static zms_web_api_host_dispatch_fn g_host_dispatch;
+static void *g_host_dispatch_user;
+
+void zms_web_api_set_host_dispatch(zms_web_api_host_dispatch_fn fn, void *user)
+{
+    g_host_dispatch = fn;
+    g_host_dispatch_user = user;
+}
+
 size_t zms_web_api_handle(zn_tcp_session *tcp, const char *method, const char *path_with_query,
                           const zms_web_api_opts *opts, int *http_status, char *body,
                           size_t body_cap)
@@ -521,6 +531,14 @@ size_t zms_web_api_handle(zn_tcp_session *tcp, const char *method, const char *p
         *http_status = 200;
         zms_auth_set_tokens(q.tokens);
         return webapi_respond_json(0, "success", NULL, body, body_cap);
+    }
+
+    /* 宿主自定义路由（云存储节点 /index/api/zstorage/*）；鉴权通过后优先。 */
+    if (g_host_dispatch) {
+        size_t n = g_host_dispatch(g_host_dispatch_user, method, path, query, http_status, body,
+                                   body_cap);
+        if (n > 0)
+            return n;
     }
 
     if (strcmp(path, "/index/api/device/capabilities") == 0) {

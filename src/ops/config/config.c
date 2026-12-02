@@ -292,6 +292,8 @@ static const zms_cfg_field k_record[] = {
     {"app", "appName", ZMS_CFG_F_STR, OFF(record, app), STSZ(record, app), NULL},
     {"root", "mp4_save_path", ZMS_CFG_F_STR, OFF(record, root), STSZ(record, root), NULL},
     {"file_repeat", "fileRepeat", ZMS_CFG_F_BOOL, OFF(record, file_repeat), 0, NULL},
+    {"playback_app", "playbackApp", ZMS_CFG_F_STR, OFF(record, playback_app),
+     STSZ(record, playback_app), NULL},
     {"mp4_max_second", "mp4MaxSecond", ZMS_CFG_F_INT, OFF(record, mp4_max_second), 0, NULL},
     {"max_total_mb", "maxTotalMb", ZMS_CFG_F_INT, OFF(record, max_total_mb), 0, NULL},
     {"free_space_check_mb", "freeSpaceCheckMb", ZMS_CFG_F_INT, OFF(record, free_space_check_mb), 0,
@@ -309,6 +311,8 @@ static const zms_cfg_field k_play[] = {
     {"burst_budget", "burstBudget", ZMS_CFG_F_UINT, POFF(burst_budget), 0, NULL},
     {"flv_budget_live", "flvBudgetLive", ZMS_CFG_F_UINT, POFF(flv_budget_live), 0, NULL},
     {"flv_budget_vod", "flvBudgetVod", ZMS_CFG_F_UINT, POFF(flv_budget_vod), 0, NULL},
+    /* 0=对齐 ZLM（出流端收到即发，默认）；1=恢复墙钟 pacing（低抖）。 */
+    {"flv_live_pace", "flvLivePace", ZMS_CFG_F_UINT, POFF(flv_live_pace), 0, NULL},
     {"pace_lead_ms", "paceLeadMs", ZMS_CFG_F_UINT, POFF(pace_lead_ms), 0, NULL},
     {"resync_lag", "resyncLag", ZMS_CFG_F_UINT, POFF(resync_lag), 0, NULL},
     {"resync_lag_max", "resyncLagMax", ZMS_CFG_F_UINT, POFF(resync_lag_max), 0, NULL},
@@ -341,6 +345,11 @@ static const zms_cfg_field k_hook[] = {
      HSSZ(on_stream_none_reader), NULL},
     {"on_play_stop", NULL, ZMS_CFG_F_STR, HOFF(on_play_stop), HSSZ(on_play_stop), NULL},
     {"on_record_mp4", NULL, ZMS_CFG_F_STR, HOFF(on_record_mp4), HSSZ(on_record_mp4), NULL},
+    {"on_storage_started", NULL, ZMS_CFG_F_STR, HOFF(on_storage_started),
+     HSSZ(on_storage_started), NULL},
+    {"on_storage_keepalive", NULL, ZMS_CFG_F_STR, HOFF(on_storage_keepalive),
+     HSSZ(on_storage_keepalive), NULL},
+    {"on_record_ps", NULL, ZMS_CFG_F_STR, HOFF(on_record_ps), HSSZ(on_record_ps), NULL},
     {"stream_changed_schemas", NULL, ZMS_CFG_F_STR, HOFF(stream_changed_schemas),
      HSSZ(stream_changed_schemas), NULL},
     {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
@@ -454,6 +463,26 @@ static const zms_cfg_field k_gb28181_platform[] = {
      STSZ(gb28181_platform, media_app), NULL},
     {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
 
+/* [storage] 云存储宿主（zstorage 进程内链 libzms） */
+static const zms_cfg_field k_storage[] = {
+    {"enable", "storageEnable", ZMS_CFG_F_BOOL, OFF(storage, enable), 0, NULL},
+    {"dir", "storageDir", ZMS_CFG_F_STR, OFF(storage, dir), STSZ(storage, dir), NULL},
+    {"capacity_gb", "capacityGb", ZMS_CFG_F_INT, OFF(storage, capacity_gb), 0, NULL},
+    {"retention_days", "retentionDays", ZMS_CFG_F_INT, OFF(storage, retention_days), 0, NULL},
+    {"slot_size_mb", "slotSizeMb", ZMS_CFG_F_INT, OFF(storage, slot_size_mb), 0, NULL},
+    {"index_kb", "indexKb", ZMS_CFG_F_INT, OFF(storage, index_kb), 0, NULL},
+    {"free_watermark_pct", "freeWatermarkPct", ZMS_CFG_F_INT, OFF(storage, free_watermark_pct), 0,
+     NULL},
+    {"flush_kb", "flushKb", ZMS_CFG_F_INT, OFF(storage, flush_kb), 0, NULL},
+    {"flush_ms", "flushMs", ZMS_CFG_F_INT, OFF(storage, flush_ms), 0, NULL},
+    {"slot_max_second", "slotMaxSecond", ZMS_CFG_F_INT, OFF(storage, slot_max_second), 0, NULL},
+    {"seal_margin_mb", "sealMarginMb", ZMS_CFG_F_INT, OFF(storage, seal_margin_mb), 0, NULL},
+    {"gap_seal_ms", "gapSealMs", ZMS_CFG_F_INT, OFF(storage, gap_seal_ms), 0, NULL},
+    {"pull_host", "pullHost", ZMS_CFG_F_STR, OFF(storage, pull_host), STSZ(storage, pull_host),
+     NULL},
+    {"pull_port", "pullPort", ZMS_CFG_F_INT, OFF(storage, pull_port), 0, NULL},
+    {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
+
 #undef OFF
 #undef STSZ
 
@@ -470,7 +499,8 @@ static const zms_section_map k_sections[] = {
     {"hls", k_hls},         {"proxy", k_proxy}, {"record", k_record}, {"play", k_play},
     {"hook", k_hook},       {"auth", k_auth},   {"ssl", k_ssl},       {"onvif", k_onvif},
     {"gb28181", k_gb28181},
-    {"gb28181_platform", k_gb28181_platform},   {NULL, NULL}};
+    {"gb28181_platform", k_gb28181_platform},
+    {"storage", k_storage},                     {NULL, NULL}};
 
 /* ── apply_kv：查表写入 ───────────────────────────────────────────────────── */
 
@@ -582,6 +612,7 @@ void zms_config_default(zms_config *cfg)
 
     /* [record] */
     strncpy(cfg->record.app, "vod", sizeof(cfg->record.app) - 1);
+    strncpy(cfg->record.playback_app, "playback", sizeof(cfg->record.playback_app) - 1);
     strncpy(cfg->record.root, "./www/record", sizeof(cfg->record.root) - 1);
     cfg->record.file_repeat = 0;
     cfg->record.mp4_max_second = 180;
@@ -621,6 +652,22 @@ void zms_config_default(zms_config *cfg)
     cfg->gb28181_platform.keepalive_timeout_sec = 180;
     strncpy(cfg->gb28181_platform.media_app, "gb28181",
             sizeof(cfg->gb28181_platform.media_app) - 1);
+
+    /* [storage] 云存储宿主（默认禁用，zstorage 启动时覆盖） */
+    cfg->storage.enable = 0;
+    strncpy(cfg->storage.dir, "./www/zstorage", sizeof(cfg->storage.dir) - 1);
+    cfg->storage.capacity_gb = 2048;
+    cfg->storage.retention_days = 7;
+    cfg->storage.slot_size_mb = 256;
+    cfg->storage.index_kb = 1024;
+    cfg->storage.free_watermark_pct = 5;
+    cfg->storage.flush_kb = 512;
+    cfg->storage.flush_ms = 1000;
+    cfg->storage.slot_max_second = 900;
+    cfg->storage.seal_margin_mb = 4;
+    cfg->storage.gap_seal_ms = 5000;
+    strncpy(cfg->storage.pull_host, "127.0.0.1", sizeof(cfg->storage.pull_host) - 1);
+    cfg->storage.pull_port = 554;
 
     /* [webrtc] */
     cfg->webrtc.enable = 1;

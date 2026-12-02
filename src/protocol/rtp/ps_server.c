@@ -49,6 +49,15 @@ typedef struct zms_rtp_ps_server_reg_entry {
  * slot 的 user 指针、不查表，故不增加逐包开销。
  */
 static zms_rtp_ps_server_reg_entry *g_rtp_ps_registry;
+/* 宿主注入的 PS 源就绪回调（云存储录制器挂接点） */
+static zms_rtp_ps_source_started_fn g_ps_source_started_cb;
+static void *g_ps_source_started_user;
+
+void zms_rtp_ps_server_set_source_started_cb(zms_rtp_ps_source_started_fn fn, void *user)
+{
+    g_ps_source_started_cb = fn;
+    g_ps_source_started_user = user;
+}
 static unsigned g_rtp_ps_session_no;
 static zb_mutex *g_rtp_ps_reg_mu;
 
@@ -253,6 +262,9 @@ static void rtp_ps_slot_commit_publish(zms_rtp_ps_server_slot *slot)
     zms_media_source_set_publisher(slot->source, slot, NULL);
     if (slot->source->enable_mp4) {
         (void)zms_mp4_recorder_start(slot->source, slot->poller);
+    }
+    if (g_ps_source_started_cb) {
+        g_ps_source_started_cb(slot->source, g_ps_source_started_user);
     }
     slot->publish_started = 1;
     zn_info("[rtp-ps] publish ready app=%s stream=%s port=%u tcp_mode=%d enable_mp4=%d", slot->app,

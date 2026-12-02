@@ -60,6 +60,11 @@ typedef struct zms_media_source {
     void *mp4_recorder;
     /** 录制器 attach 时注册的停止回调；core 停推时无需认识 egress 头 */
     void (*mp4_recorder_stop)(zms_media_source *src);
+    /** 控制面 playback/start 记录的段内起始偏移（ms）；RTSP 首个 PLAY 未带 Range 时兜底 */
+    uint64_t vod_initial_seek_ms;
+    /** 云存储录制器（egress_zs_recorder）；断流时封口。宿主业务私有，core 只代管回调。 */
+    void *zs_recorder;
+    void (*zs_recorder_stop)(zms_media_source *src);
 } zms_media_source;
 
 typedef struct zms_media_source_filter {

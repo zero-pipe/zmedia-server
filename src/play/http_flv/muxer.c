@@ -18,6 +18,7 @@
 #include "zms/play/dispatch.h"
 #include "zms/util/buf_pool.h"
 #include "zms/media/wire/rtmp.h"
+#include "zms/media/wire/amf.h"
 #include "zn/poller/poller.h"
 #include "zn/util/log.h"
 #include <stdlib.h>
@@ -127,12 +128,6 @@ static void live_egress_create(zms_flv_live_muxer *m)
     if (m->egress_pipe) {
         zms_egress_pipeline_bind_poller(m->egress_pipe, m->io_poller);
     }
-}
-
-static uint32_t live_out_tag_dts_ms(zms_flv_live_muxer *m, zms_track_type track,
-                                    uint32_t tag_dts_ms)
-{
-    return zms_mux_av_timeline_pts(&m->mux, track, tag_dts_ms);
 }
 
 zms_flv_live_muxer *zms_flv_live_muxer_create(zms_media_source *src)
@@ -273,14 +268,103 @@ static int live_hold_tag(zms_flv_live_muxer *m, const zms_egress_flv_tag *tag, s
     return ZMS_SINK_NEED_BIGGER;
 }
 
+/* AMF0 对象键：2 字节大端长度 + 键名。 */
+static size_t flv_put_key(uint8_t *out, size_t cap, const char *key)
+{
+    size_t klen = key ? strlen(key) : 0;
+
+    if (cap < 2 + klen) {
+        return 0;
+    }
+    out[0] = (uint8_t)((klen >> 8) & 0xff);
+    out[1] = (uint8_t)(klen & 0xff);
+    if (klen) {
+        memcpy(out + 2, key, klen);
+    }
+    return 2 + klen;
+}
+
+/*
+ * 直播 onMetaData 的 AMF0 body（T-4）。
+ *
+ * 直播 duration 恒为 0；宽高/音频参数取自源当前元数据。字段只保留播放器初始化
+ * 必需的几项，与 ZLM 的 metadata 语义一致（不塞 keyframes/seek 信息——直播无意义）。
+ * @return 编码字节数；cap 不足返回 0（调用方给 512 字节足够直播使用）。
+ */
+static size_t flv_live_meta_body(const zms_media_source *src, uint8_t *out, size_t cap)
+{
+    double width = 0.0, height = 0.0;
+    double audio_rate = 44100.0, stereo = 1.0;
+    size_t pos = 0;
+
+    if (!out || cap == 0) {
+        return 0;
+    }
+    if (src && src->video.ready) {
+        width = (double)src->video.width;
+        height = (double)src->video.height;
+    }
+    if (src && src->audio.ready) {
+        audio_rate = (double)src->audio.sample_rate;
+        stereo = src->audio.channels > 1 ? 1.0 : 0.0;
+    }
+
+    pos += zms_amf_encode_string(out + pos, cap - pos, "onMetaData");
+    if (pos == 0 || pos >= cap) {
+        return 0;
+    }
+    out[pos++] = ZMS_AMF_OBJECT;
+    pos += flv_put_key(out + pos, cap - pos, "duration");
+    pos += zms_amf_encode_number(out + pos, cap - pos, 0.0);
+    pos += flv_put_key(out + pos, cap - pos, "width");
+    pos += zms_amf_encode_number(out + pos, cap - pos, width);
+    pos += flv_put_key(out + pos, cap - pos, "height");
+    pos += zms_amf_encode_number(out + pos, cap - pos, height);
+    pos += flv_put_key(out + pos, cap - pos, "videocodecid");
+    pos += zms_amf_encode_number(out + pos, cap - pos, 7.0); /* AVC */
+    pos += flv_put_key(out + pos, cap - pos, "audiocodecid");
+    pos += zms_amf_encode_number(out + pos, cap - pos, 10.0); /* AAC */
+    pos += flv_put_key(out + pos, cap - pos, "audiosamplerate");
+    pos += zms_amf_encode_number(out + pos, cap - pos, audio_rate);
+    pos += flv_put_key(out + pos, cap - pos, "stereo");
+    pos += zms_amf_encode_number(out + pos, cap - pos, stereo);
+    pos += zms_amf_encode_object_end(out + pos, cap - pos);
+    return pos <= cap ? pos : 0;
+}
+
 int zms_flv_live_muxer_next(zms_flv_live_muxer *m, uint8_t *out, size_t cap, size_t *out_len)
 {
     if (!m || !out) {
         return -1;
     }
 
+    /* T-4：首个 tag 必须是 onMetaData(type18, ts=0)，先于 config 与媒体。
+     * 对齐 ZLM FlvMuxer::onWriteFlvHeader：header → onMetaData → seq header → 媒体。 */
     if (!m->sent_metadata) {
+        uint8_t meta[512];
+        size_t mlen = flv_live_meta_body(m->source, meta, sizeof(meta));
+
+        if (mlen > 0) {
+            int w;
+            if (zms_flv_write_tag(out, cap, out_len, 18, 0, meta, mlen) == ZN_OK) {
+                w = 1;
+            } else {
+                zms_egress_flv_tag t = { 18, 0, meta, mlen };
+
+                w = live_hold_tag(m, &t, cap, out_len);
+            }
+            if (w == ZMS_SINK_NEED_BIGGER) {
+                return w;
+            }
+            if (w < 0) {
+                return -1;
+            }
+        }
         m->sent_metadata = 1;
+        if (mlen > 0) {
+            live_muxer_count_egress(m, out_len ? *out_len : 0);
+            return 1;
+        }
     }
 
     if (!m->sent_video_cfg) {
@@ -327,7 +411,9 @@ int zms_flv_live_muxer_next(zms_flv_live_muxer *m, uint8_t *out, size_t cap, siz
 
     if (m->pending.pending_emit < m->pending.pending_cnt) {
         int i = m->pending.pending_emit++;
-        uint32_t out_ts = live_out_tag_dts_ms(m, ZMS_TRACK_AUDIO, m->pending.pending_tag_dts_ms[i]);
+        /* pending_tag_dts_ms 已是 egress 输出的时间轴值（base=tag.tag_dts_ms 已含共享原点扣除），
+         * 不得再经 live_out_tag_dts_ms 二次换算——否则二次相减共享原点会把子帧时间戳塌到 0/回退。 */
+        uint32_t out_ts = m->pending.pending_tag_dts_ms[i];
         if (!m->pending.pending_body[i] ||
             zms_flv_write_tag(out, cap, out_len, m->pending.pending_type[i], out_ts,
                               m->pending.pending_body[i], m->pending.pending_len[i]) != ZN_OK) {
@@ -374,8 +460,8 @@ int zms_flv_live_muxer_next(zms_flv_live_muxer *m, uint8_t *out, size_t cap, siz
         if (tag.msg_type == ZMS_RTMP_MSG_AUDIO &&
             zms_flv_mux_try_split_aac_tag(&m->pending, tag.body, tag.len, tag.tag_dts_ms)) {
             m->pending.pending_emit = 0;
-            uint32_t out_ts =
-                live_out_tag_dts_ms(m, ZMS_TRACK_AUDIO, m->pending.pending_tag_dts_ms[0]);
+            /* 同上：pending_tag_dts_ms[0] 已在输出时间轴，直接使用。 */
+            uint32_t out_ts = m->pending.pending_tag_dts_ms[0];
             if (!m->pending.pending_body[0] ||
                 zms_flv_write_tag(out, cap, out_len, m->pending.pending_type[0], out_ts,
                                   m->pending.pending_body[0],

@@ -23,7 +23,19 @@ typedef struct zms_vod_config {
     char record_app[ZMS_APP_MAX];
     char record_root[ZMS_CFG_PATH_MAX];
     int file_repeat;
+    /** 回放 app 名（默认 "playback"）；该 app 下的流按槽位解析，纯 RTSP 打开。 */
+    char playback_app[ZMS_APP_MAX];
 } zms_vod_config;
+
+/**
+ * 槽位路径解析回调：把 (playback_app, stream) 映射到磁盘上的 .zslot 绝对路径。
+ * 由存储/录制层在组合根注册，vod 层不直接依赖 storage。
+ * @return 0 成功；非 0 无法解析。
+ */
+typedef int (*zms_vod_slot_path_fn)(const char *app, const char *stream, char *out, size_t cap);
+
+/** 注册槽位路径解析器（组合根启动时调用一次）。 */
+ZMS_API void zms_vod_set_slot_resolver(zms_vod_slot_path_fn fn);
 
 /** 以默认值填充 cfg：record_app="vod"、record_root="./www"、file_repeat=0。 */
 ZMS_API void zms_vod_config_default(zms_vod_config *cfg);
@@ -37,6 +49,8 @@ ZMS_API const zms_vod_config *zms_vod_config_get(void);
 
 /** app 是否为点播 record_app（配置项） */
 ZMS_API int zms_vod_is_record_app(const char *app);
+/** app 是否为回放 playback_app（配置项，默认 "playback"） */
+ZMS_API int zms_vod_is_playback_app(const char *app);
 
 /** 相对路径安全校验（禁止 .. 与绝对路径） */
 ZMS_API int zms_vod_rel_path_safe(const char *rel);
@@ -118,6 +132,12 @@ ZMS_API zms_media_source *zms_vod_source_find_or_open_ex(const char *schema, con
 ZMS_API void zms_vod_source_prepare_play(zms_media_source *src);
 /** 按媒体时间 seek(ms)，返回实际位置 */
 ZMS_API uint64_t zms_vod_source_seek_ms(zms_media_source *src, uint64_t ms);
+/**
+ * 记录控制面 playback/start 的段内起始偏移（毫秒，0=段首）。
+ * RTSP 每会话另开 play lane，首个 PLAY 若客户端未发 Range（或只发 npt=0/now），
+ * 用它作为起播点，避免被拉回段首。FLV/HTTP 走共享 publisher，不受影响。
+ */
+ZMS_API void zms_vod_source_set_initial_seek_ms(zms_media_source *src, uint64_t ms);
 /** 单读者 seek：优先 fifo 内重定位，否则 demux（共享 fifo） */
 ZMS_API uint64_t zms_vod_source_seek_for_reader(zms_media_source *src, zms_vod_buffer_reader *rd,
                                                 uint64_t ms);

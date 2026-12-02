@@ -148,6 +148,13 @@ ZMS_API int zms_rtp_ps_server_diag_get(const zms_rtp_ps_server_slot *slot,
  */
 ZMS_API int zms_rtp_ps_server_foreach(zms_rtp_ps_server_visit_fn fn, void *user);
 
+/**
+ * 宿主（云存储节点）注入：PS 源 publish 就绪时回调，宿主可在此挂录制器。
+ * 回调运行在 PS 收流的 poller 线程；未注册时行为不变。重复注册覆盖。
+ */
+typedef void (*zms_rtp_ps_source_started_fn)(zms_media_source *source, void *user);
+ZMS_API void zms_rtp_ps_server_set_source_started_cb(zms_rtp_ps_source_started_fn fn, void *user);
+
 void zms_rtp_ps_register(void);
 
 #ifdef __cplusplus

@@ -8,6 +8,7 @@
 #include "session/rtmp/session_internal.h"
 #include "zn/net/tcp_server.h"
 #include "zn/poller/poller_pool.h"
+#include "zn/poller/poller.h"
 #include "zn/util/log.h"
 #include <stdlib.h>
 
@@ -30,6 +31,8 @@ static void on_recv(zn_tcp_session *session, const void *data, size_t len, void 
     if (!s || s->destroy_scheduled) {
         return;
     }
+    /* C-2：会话状态机亲和断言（仅 ZN_DEBUG_AFFINITY 生效）。 */
+    zn_poller_assert_owner(zn_tcp_session_poller(session), "rtmp_on_recv");
     zms_rtmp_session_on_recv(s, data, len);
 }
 
@@ -43,11 +46,11 @@ static void on_error(zn_tcp_session *session, void *user)
 
 static void on_manager(zn_tcp_session *session, void *user)
 {
-    (void)session;
     zms_rtmp_session *s = (zms_rtmp_session *)user;
     if (!s || s->destroy_scheduled) {
         return;
     }
+    zn_poller_assert_owner(zn_tcp_session_poller(session), "rtmp_on_manager");
     zms_rtmp_session_on_manager(s);
 }
 

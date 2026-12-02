@@ -8,6 +8,7 @@
 #include "zms/egress/mpegts/mpegts_egress.h"
 #include "zms/play/play_binding.h"
 #include "zn/platform.h"
+#include "zn/poller/poller.h"
 #include "zms/core/codec_filter.h"
 #include "zms/play/dispatch.h"
 #include "zms/core/event.h"
@@ -121,6 +122,10 @@ static int http_flv_vod_mux_next(void *muxer, uint8_t *out, size_t cap, size_t *
 
 void zms_http_session_stream_flush(zms_http_session *hs)
 {
+    /* C-2：muxer / egress pipeline / gop_reader 均为属主 poller 独占，禁止跨线程调用。 */
+    if (hs) {
+        zn_poller_assert_owner(hs->poller, "http_stream_flush");
+    }
     if (!hs || (hs->state != ZMS_HTTP_SESSION_STATE_STREAMING &&
                 hs->state != ZMS_HTTP_SESSION_STATE_WS_STREAMING)) {
         return;

@@ -22,6 +22,7 @@
 #endif
 #include "zn/net/tcp_server.h"
 #include "zn/poller/poller_pool.h"
+#include "zn/poller/poller.h"
 #include "zn/util/log.h"
 #include <stdlib.h>
 #include <string.h>
@@ -194,6 +195,8 @@ static void on_recv(zn_tcp_session *session, const void *data, size_t len, void 
     if (!hs) {
         return;
     }
+    /* C-2：所有 TCP 回调必须在会话属主 poller 线程执行；跨线程误调立即 abort（debug 构建）。 */
+    zn_poller_assert_owner(hs->poller, "http_on_recv");
     if (hs->state == ZMS_HTTP_SESSION_STATE_WS_STREAMING) {
         (void)zms_ws_framer_consume_client((const uint8_t *)data, len, http_ws_send_raw,
                                            http_ws_on_close, hs);
@@ -208,8 +211,10 @@ static void on_recv(zn_tcp_session *session, const void *data, size_t len, void 
 
 static void on_manager(zn_tcp_session *session, void *user)
 {
+    zms_http_session *hs = (zms_http_session *)user;
     (void)session;
-    zms_http_session_flush((zms_http_session *)user);
+    zn_poller_assert_owner(hs ? hs->poller : NULL, "http_on_manager");
+    zms_http_session_flush(hs);
 }
 
 static void http_session_free(zms_http_session *hs)

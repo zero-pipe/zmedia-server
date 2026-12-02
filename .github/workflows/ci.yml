@@ -111,6 +111,43 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: ctest --output-on-failure --timeout 180
 
+  # ── 线程亲和断言：ZN_DEBUG_AFFINITY 下跨 poller 误调立即 abort（C-2 门禁）────
+  affinity:
+    name: Poller affinity assertions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake libssl-dev pkg-config ffmpeg
+
+      - name: Configure
+        run: |
+          cmake -S . -B build-affinity \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DZN_DEBUG_AFFINITY=ON \
+            -DZN_BUILD_EXAMPLES=ON \
+            -DZMS_BUILD_TESTS=ON \
+            -DZMS_ENABLE_WEBRTC=ON
+
+      - name: Build
+        run: cmake --build build-affinity --parallel "$(nproc)"
+
+      - name: Unit tests (affinity asserts live)
+        working-directory: build-affinity
+        run: ctest --output-on-failure --timeout 120 -LE integration
+
+      - name: FLV/WS-FLV churn soak (affinity asserts live)
+        working-directory: build-affinity
+        run: ctest --output-on-failure --timeout 300 -R flv_ws_soak
+
+      - name: FLV exception soak (slow consumer / RST / jitter; affinity asserts live)
+        working-directory: build-affinity
+        run: ctest --output-on-failure --timeout 300 -R flv_exception_soak
+
   # ── libFuzzer 冒烟：解析器（HTTP/RTSP/SIP/XML/RTMP）短时模糊测试 ──────────
   fuzz:
     name: libFuzzer (parsers smoke)
@@ -254,6 +291,17 @@ jobs:
       - name: Check zn_err_t return style
         if: steps.changed.outputs.count != '0'
         run: python3 tests/check_errno_style.py $(cat /tmp/changed.txt)
+
+      - name: Check poller safety (hot-path blocking calls)
+        if: steps.changed.outputs.count != '0'
+        run: |
+          # docs/concurrency-contract.md C-5：poller 热路径禁止阻塞调用。
+          # 只检查本次变更新增的行（不回溯历史），与 tidiness 理念一致。
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
+            BASE=$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)
+          fi
+          python3 tests/check_poller_safety.py --diff "$BASE"
 
       - name: Check base64 reimplementation ban
         if: steps.changed.outputs.count != '0'

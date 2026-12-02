@@ -407,6 +407,9 @@ int zms_media_source_linger(zms_media_source *src, zms_media_origin origin)
     if (src->mp4_recorder_stop) {
         src->mp4_recorder_stop(src); /* 录像在断流时收尾，不跟随 linger 延迟 */
     }
+    if (src->zs_recorder_stop) {
+        src->zs_recorder_stop(src); /* 云存储录制器同样在断流时封口 */
+    }
     zn_info("[event] linger app=%s stream=%s ms=%d origin=%s", ctx->tuple.app, ctx->tuple.stream,
              g_ctx.continue_push_ms, zms_media_origin_str(origin));
     return 1;
@@ -449,6 +452,9 @@ void zms_media_event_publish_fini(zms_media_source *src, zms_media_origin origin
      * 提前返回，避免向 webhook 重复发 unregister。 */
     if (src->mp4_recorder_stop) {
         src->mp4_recorder_stop(src);
+    }
+    if (src->zs_recorder_stop) {
+        src->zs_recorder_stop(src);
     }
     zms_media_source_registry_lock();
     if (!src->publishing) {

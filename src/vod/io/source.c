@@ -25,6 +25,12 @@
 #define ZMS_VOD_M3U8_REL_MAX (ZMS_STREAM_MAX * 2 + 4)
 
 static zms_vod_config g_vod_cfg;
+static zms_vod_slot_path_fn g_slot_resolver;
+
+void zms_vod_set_slot_resolver(zms_vod_slot_path_fn fn)
+{
+    g_slot_resolver = fn;
+}
 
 void zms_vod_config_default(zms_vod_config *cfg)
 {
@@ -33,6 +39,7 @@ void zms_vod_config_default(zms_vod_config *cfg)
     }
     memset(cfg, 0, sizeof(*cfg));
     strncpy(cfg->record_app, "vod", sizeof(cfg->record_app) - 1);
+    strncpy(cfg->playback_app, "playback", sizeof(cfg->playback_app) - 1);
     strncpy(cfg->record_root, "./www", sizeof(cfg->record_root) - 1);
     cfg->file_repeat = 0;
 }
@@ -45,6 +52,10 @@ void zms_vod_config_apply(zms_config *cfg)
     zms_vod_config_default(&g_vod_cfg);
     if (cfg->record.app[0]) {
         strncpy(g_vod_cfg.record_app, cfg->record.app, sizeof(g_vod_cfg.record_app) - 1);
+    }
+    if (cfg->record.playback_app[0]) {
+        strncpy(g_vod_cfg.playback_app, cfg->record.playback_app,
+                sizeof(g_vod_cfg.playback_app) - 1);
     }
     /*
      * 点播扫盘根目录保持 ./www（兼容 ./www/vod/*.mp4）。
@@ -446,6 +457,12 @@ int zms_vod_is_record_app(const char *app)
     return app && cfg && cfg->record_app[0] && strcmp(app, cfg->record_app) == 0;
 }
 
+int zms_vod_is_playback_app(const char *app)
+{
+    const zms_vod_config *cfg = zms_vod_config_get();
+    return app && cfg && cfg->playback_app[0] && strcmp(app, cfg->playback_app) == 0;
+}
+
 /*
  * 把 (app, stream) 解析为磁盘文件路径。多级回退的顺序体现了“精确优先”：
  *   1. .flv 包装后缀：剥掉后缀找真实文件，命中即返回（不再尝试加扩展名）；
@@ -609,6 +626,18 @@ zms_media_source *zms_vod_source_find_or_open_ex(const char *schema, const char 
     }
 
     cfg = zms_vod_config_get();
+    /* 回放 app（默认 playback）：stream 末尾数字即槽位号，经存储层解析器映射到
+     * .zslot 绝对路径后直接打开。回放纯 RTSP——DESCRIBE 到此即可拉起源，不经过
+     * HTTP playback/start，避免控制面线程与媒体面并发开关源。 */
+    if (zms_vod_is_playback_app(app) && g_slot_resolver) {
+        char slot_path[ZMS_CFG_PATH_MAX];
+
+        if (g_slot_resolver(app, stream, slot_path, sizeof(slot_path)) == 0) {
+            return zms_vod_source_open_vhost(vhost, app, canon[0] ? canon : stream, slot_path,
+                                             poller);
+        }
+        return NULL;
+    }
     /* 只有“点播 app”（默认 vod）才按需从磁盘拉起；其他 app 视作纯直播/推流，
      * 找不到源就如实返回 NULL，绝不擅自读盘。 */
     if (strcmp(app, cfg->record_app) != 0) {
@@ -643,6 +672,13 @@ uint64_t zms_vod_source_seek_ms(zms_media_source *src, uint64_t ms)
         return 0;
     }
     return zms_vod_reader_seek_ms((zms_vod_reader *)src->publisher_ctx, ms);
+}
+
+void zms_vod_source_set_initial_seek_ms(zms_media_source *src, uint64_t ms)
+{
+    if (src) {
+        src->vod_initial_seek_ms = ms;
+    }
 }
 
 /*

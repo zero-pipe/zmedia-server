@@ -20,6 +20,8 @@ enum {
 
 /** poller 负载统计滑动窗口 (ms) */
 #define ZN_POLLER_LOAD_WINDOW_MS  2000
+/** 单次回调（fd 事件 / 异步任务 / 定时器）超过该毫秒数记为慢调用并告警 */
+#define ZN_POLLER_SLOW_CALLBACK_MS 20
 /**
  * zn_poller_run 默认最大 sleep (ms)。
  * 流媒体 10ms 级 timer 需要 ≤10；见 docs/10-timer-scheduler-contract.md。
@@ -78,6 +80,17 @@ ZN_API void zn_poller_run(zn_poller *p, volatile int *stop_flag);
 
 /** 线程负载 0–100（仅在 poll/run 路径统计），越高越忙 */
 ZN_API int zn_poller_get_load(zn_poller *p);
+
+/**
+ * 慢回调观测（watchdog）：max_cb_ms 是运行以来单次回调最大耗时（毫秒），
+ * slow_cb_count 是超过 ZN_POLLER_SLOW_CALLBACK_MS 的累计次数（均线程安全、累计不清零）。
+ * 用于诊断「某 poller 被慢回调卡住」；正常值应为 0 或个位数。
+ */
+typedef struct zn_poller_slow_stats {
+    uint64_t max_cb_ms;
+    uint64_t slow_cb_count;
+} zn_poller_slow_stats;
+ZN_API zn_poller_slow_stats zn_poller_get_slow_stats(zn_poller *p);
 
 #ifdef __cplusplus
 }

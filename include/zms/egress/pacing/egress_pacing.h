@@ -25,6 +25,12 @@ typedef struct zms_egress_pacing {
     int burst_budget;
     int flv_budget_live;
     int flv_budget_vod;
+    /**
+     * FLV/WS-FLV 出流端是否按播放时钟（墙钟）做实时 pacing。
+     * 0（默认）= 对齐 ZLM 默认：出流端收到即发，不按墙钟节流（平滑归源端）。
+     * 1 = 兼容旧行为：catchup 完成后按 play_clk 门控（低抖但略增延时）。
+     */
+    int flv_live_pace;
     int vod_catchup_start;
     int vod_catchup_seek;
     uint32_t vod_prefill_lag;
@@ -54,6 +60,7 @@ ZMS_API const zms_egress_pacing *zms_egress_pacing_get(void);
 #define ZMS_EGRESS_BURST_BUDGET (zms_egress_pacing_get()->burst_budget)
 #define ZMS_EGRESS_FLV_BUDGET_LIVE (zms_egress_pacing_get()->flv_budget_live)
 #define ZMS_EGRESS_FLV_BUDGET_VOD (zms_egress_pacing_get()->flv_budget_vod)
+#define ZMS_EGRESS_FLV_LIVE_PACE (zms_egress_pacing_get()->flv_live_pace)
 #define ZMS_EGRESS_VOD_CATCHUP_START (zms_egress_pacing_get()->vod_catchup_start)
 #define ZMS_EGRESS_VOD_CATCHUP_SEEK (zms_egress_pacing_get()->vod_catchup_seek)
 #define ZMS_EGRESS_VOD_PREFILL_LAG (zms_egress_pacing_get()->vod_prefill_lag)

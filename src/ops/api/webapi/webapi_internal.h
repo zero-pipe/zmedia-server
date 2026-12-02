@@ -74,6 +74,9 @@ typedef struct zms_webapi_query_map {
     char description[256];
     /** 原始查询串（未解码），供鉴权验签使用。 */
     char raw_query[ZMS_AUTH_PARAMS_MAX];
+    /* 云存储宿主 API 参数 */
+    char slots[16];
+    char slot[32];
 } zms_webapi_query_map;
 
 /** 顺写 JSON 缓冲（cap 为总量，len 为当前写入量）。 */

@@ -212,6 +212,8 @@ static void on_recv(zn_tcp_session *session, const void *data, size_t len, void 
     if (!rs || !rs->splitter || rs->destroy_scheduled) {
         return;
     }
+    /* C-2：会话状态机亲和断言（仅 ZN_DEBUG_AFFINITY 生效）。 */
+    zn_poller_assert_owner(rs->poller, "rtsp_on_recv");
     zms_rtsp_splitter_input(rs->splitter, data, len);
     if (rs->close_pending && !rs->destroy_scheduled) {
         zms_rtsp_session_close(rs);
@@ -226,6 +228,7 @@ static void on_manager(zn_tcp_session *session, void *user)
         rs->mode != ZMS_RTSP_SESSION_MODE_PLAY) {
         return;
     }
+    zn_poller_assert_owner(rs->poller, "rtsp_on_manager");
     if (!rs->pl.boot_sent) {
         zms_rtsp_session_play_kick(rs);
     } else {

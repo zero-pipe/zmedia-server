@@ -190,6 +190,14 @@ ZMS_API void zms_mux_av_timeline_shift_origin(zms_mux_av_timeline *m, uint32_t o
 ZMS_API uint32_t zms_mux_av_timeline_pts(zms_mux_av_timeline *m, zms_track_type track,
                                          uint32_t ring_pts_ms);
 
+/**
+ * 同 @ref zms_mux_av_timeline_pts，但采用**非减**钳制（回退钳到相等而非 +1），
+ * 对齐 ZLMediaKit `Stamp::revise`（`dts_out < last → last`）。仅供 FLV/RTMP 出流使用；
+ * HLS/DASH/MP4 仍需 +1（避免零时长样本）。
+ */
+ZMS_API uint32_t zms_mux_av_timeline_pts_nondecr(zms_mux_av_timeline *m, zms_track_type track,
+                                                 uint32_t ring_pts_ms);
+
 /** Unix 纪元以来的墙钟毫秒（RTCP SR）。 */
 ZMS_API uint64_t zms_wall_ms(void);
 

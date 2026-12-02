@@ -67,6 +67,7 @@ set(ZN_SOURCES
     src/poller/poller_task.c
     src/poller/poller_timer.c
     src/poller/poller_load.c
+    src/poller/poller_watchdog.c
     src/poller/poller_pool.c
     src/poller/poller_buf.c
     src/thread/thread_pool.c

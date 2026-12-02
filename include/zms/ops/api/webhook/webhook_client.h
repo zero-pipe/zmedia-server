@@ -64,6 +64,27 @@ ZMS_API void zms_webhook_on_record_mp4(const char *app, const char *stream, cons
                                        const char *file_path, const char *folder, int64_t file_size,
                                        int64_t start_time, float time_len);
 
+/* ── 云存储节点（zstorage 等进程内宿主）专用通知 ────────────────────────── */
+
+/**
+ * 注入存储容量统计回调：注册体/心跳里的 slots/freeSlots/usedGb/capacityGb 由宿主提供，
+ * zms 本身不认识槽位池。未注入时四个字段上报 0。可重复调用（最后一次生效）。
+ */
+typedef void (*zms_webhook_storage_stats_fn)(void *user, uint32_t *slots, uint32_t *free_slots,
+                                              uint64_t *used_bytes, uint64_t *capacity_bytes);
+ZMS_API void zms_webhook_set_storage_stats(zms_webhook_storage_stats_fn fn, void *user);
+
+/** 存储节点自注册（on_storage_started）：上报节点地址/端口/secret/容量。启动后调用一次。 */
+ZMS_API void zms_webhook_storage_started(const zms_config *cfg,
+                                         const zms_media_server_ports *ports);
+/** 存储节点心跳（on_storage_keepalive）：按 [hook] keepalive_interval_sec 周期重发注册体。 */
+ZMS_API void zms_webhook_start_storage_keepalive(const zms_config *cfg,
+                                                 const zms_media_server_ports *ports);
+/** PS 槽位封口通知（on_record_ps）：平台据此登记云存储记录。 */
+ZMS_API void zms_webhook_on_record_ps(const char *channel, uint32_t slot, int64_t start_ms,
+                                      int64_t end_ms, int64_t duration_ms, int64_t file_size,
+                                      const char *file_path, int status);
+
 /** 是否配置了 on_stream_none_reader（供 media_events 调度） */
 ZMS_API int zms_webhook_none_reader_configured(void);
 
