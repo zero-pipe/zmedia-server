@@ -276,6 +276,28 @@ static int host_ip_lookup(const char *host, char *out, size_t cap)
     return 0;
 }
 
+/**
+ * 主机名是否已是 IP 字面量（IPv4/IPv6）。IP 无需 DNS，可直接放行。
+ *
+ * 宿主业务可能通过 zms_webhook_post_json() 向 init 阶段 5 个内建钩子之外的地址投递
+ * （如 zstorage 的 on_storage_* / on_record_object 常常直接填 IP）；这类地址不会被
+ * resolve_hook_hosts() 缓存，若不放行就会被丢弃。这里只对字面量放行，主机名仍要求
+ * 在 init 阶段解析过（保持"poller 上不做 DNS"的约束）。
+ */
+static int host_is_ip_literal(const char *host)
+{
+    struct in_addr a4;
+    struct in6_addr a6;
+
+    if (!host || !host[0]) {
+        return 0;
+    }
+    if (inet_pton(AF_INET, host, &a4) == 1) {
+        return 1;
+    }
+    return inet_pton(AF_INET6, host, &a6) == 1;
+}
+
 static void req_unlink(zms_hook_req *r)
 {
     zms_hook_req **pp = &g_reqs;
@@ -571,8 +593,10 @@ static void hook_notify_post(void *user)
     }
     if (host_ip_lookup(r->host, ip, sizeof(ip))) {
         snprintf(r->host, sizeof(r->host), "%s", ip);
+    } else if (host_is_ip_literal(r->host)) {
+        /* 宿主自定义钩子填的是 IP 字面量：无需 DNS，直接放行。 */
     } else {
-        /* poller 上不做 DNS：未在 init 解析过的主机直接放弃。 */
+        /* poller 上不做 DNS：未在 init 解析过的主机名直接放弃。 */
         zn_warn("webhook: host %s not resolved at init, drop notification", r->host);
         free(n->body);
         free(n);
