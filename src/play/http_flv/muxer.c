@@ -14,6 +14,7 @@
 #include "zms/media/container/flv/flv_tag_probe.h"
 #include "zms/media/container/flv/flv_wire.h"
 #include "zms/egress/pipeline/egress_pipeline.h"
+#include "zms/egress/pacing/egress_clock.h"
 #include "zms/play/dispatch.h"
 #include "zms/util/buf_pool.h"
 #include "zms/media/wire/rtmp.h"
@@ -34,6 +35,10 @@ struct zms_flv_live_muxer {
     int logged_video;
     int logged_audio;
     zms_mux_av_timeline mux;
+    /* 直播 pacing 时钟与状态：与 RTMP 直播同构，供 egress 管线做实时节奏门控。 */
+    zms_egress_clock play_clk;
+    int live_catchup_done;
+    uint64_t live_resync_at_ms;
     zms_flv_mux_pending pending;
     zms_egress_pipeline *egress_pipe;
     zn_poller *io_poller;
@@ -51,6 +56,28 @@ static void live_muxer_count_egress(zms_flv_live_muxer *m, size_t nbytes)
     if (m && m->source && nbytes > 0) {
         zms_media_stats_on_egress(m->source, nbytes);
     }
+}
+
+/*
+ * 出站管线要求“跳到直播边缘”（滞后 snap）时的回调。
+ *
+ * 解除视频 armed 并解锁播放时钟：snap 之后读者会 seek 到新的 GOP 关键帧，
+ * 其 dts 相对旧位置前跳一大截。若不解锁时钟，pacing 的 media_due 会认为这帧
+ * “远未到期”（rel 远大于已过墙钟）而一直不吐，造成卡顿。清零待拆分包与暂存
+ * tag，避免把 snap 前的残留帧插到新关键帧之前。
+ */
+static void http_flv_play_on_snap(void *user)
+{
+    zms_flv_live_muxer *m = (zms_flv_live_muxer *)user;
+
+    if (!m) {
+        return;
+    }
+    m->video_armed = 0;
+    m->pending.pending_cnt = 0;
+    m->pending.pending_emit = 0;
+    m->has_held = 0;
+    zms_egress_clock_unlock(&m->play_clk);
 }
 
 static zn_err_t live_attach_play(zms_flv_live_muxer *m)
@@ -92,6 +119,7 @@ static void live_egress_create(zms_flv_live_muxer *m)
     fbind.source = m->source;
     fbind.video_armed = &m->video_armed;
     fbind.timeline = &m->mux;
+    fbind.play_clk = &m->play_clk;
     ecfg.wire = ZMS_WIRE_FORMAT_HTTP_FLV;
     ecfg.reader = &m->play;
     ecfg.flv = &fbind;
@@ -122,6 +150,8 @@ zms_flv_live_muxer *zms_flv_live_muxer_create(zms_media_source *src)
         return NULL;
     }
     m->source = src;
+    zms_egress_clock_init(&m->play_clk);
+    zms_egress_clock_set_scale(&m->play_clk, 1.0);
     if (live_attach_play(m) != ZN_OK) {
         free(m);
         return NULL;
@@ -180,6 +210,10 @@ zn_err_t zms_flv_live_muxer_start(zms_flv_live_muxer *m, int has_audio, int has_
     m->header_have_audio = has_audio || alen > 0;
     m->header_has_video = has_video || vlen > 0;
     zms_mux_av_timeline_reset(&m->mux);
+    zms_egress_clock_init(&m->play_clk);
+    zms_egress_clock_set_scale(&m->play_clk, 1.0);
+    m->live_catchup_done = 0;
+    m->live_resync_at_ms = 0;
     if (m->source && m->source->audio.sample_rate > 0) {
         zms_codec_id ac = ZMS_CODEC_AAC;
         size_t clen = 0;
@@ -312,7 +346,22 @@ int zms_flv_live_muxer_next(zms_flv_live_muxer *m, uint8_t *out, size_t cap, siz
 
     if (m->play.readers.gop && m->egress_pipe) {
         zms_egress_flv_tag tag;
-        int r = zms_egress_pipeline_pull_flv_live(m->egress_pipe, &tag, 500, 0, NULL);
+        zms_egress_live_state live_st;
+        int r;
+
+        /* 与 RTSP/RTMP/WebRTC 直播一致：传入真实 live 状态，让 egress 管线按
+         * play_clk 做实时节奏门控（catchup 完成后 lag 小才 pacing，否则贪心追帧），
+         * 并在滞后时 snap 回直播边缘。此前传 NULL 导致 catchup_done 恒为 0、
+         * pace 恒为 0，GOP 队列有帧就猛拉——这正是 HTTP-FLV/WS-FLV 抖动而
+         * RTSP 流畅的根因。 */
+        memset(&live_st, 0, sizeof(live_st));
+        live_st.live_catchup_done = &m->live_catchup_done;
+        live_st.live_resync_at_ms = &m->live_resync_at_ms;
+        live_st.play_clk = &m->play_clk;
+        live_st.on_snap = http_flv_play_on_snap;
+        live_st.snap_user = m;
+
+        r = zms_egress_pipeline_pull_flv_live(m->egress_pipe, &tag, 500, 0, &live_st);
 
         if (r <= 0) {
             return r;
