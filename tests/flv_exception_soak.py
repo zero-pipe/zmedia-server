@@ -21,8 +21,18 @@ import sys
 import threading
 import time
 
-HTTP_PORT = int(os.environ.get("ZMS_SOAK_HTTP_PORT", "18092"))
-RTMP_PORT = int(os.environ.get("ZMS_SOAK_RTMP_PORT", "19362"))
+def _free_port():
+    """未显式指定端口时取空闲端口，避免本机其他服务占用固定端口导致误报。"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
+HTTP_PORT = int(os.environ.get("ZMS_SOAK_HTTP_PORT") or 0) or _free_port()
+RTMP_PORT = int(os.environ.get("ZMS_SOAK_RTMP_PORT") or 0) or _free_port()
 SLOW_SEC = float(os.environ.get("ZMS_EX_SLOW_SEC", "3"))
 ROUNDS = int(os.environ.get("ZMS_EX_ROUNDS", "8"))
 APP = "live"
