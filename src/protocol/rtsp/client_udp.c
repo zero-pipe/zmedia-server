@@ -42,6 +42,7 @@ static void client_udp_on_rtp(zn_udp_client *client, const void *data, size_t le
         return;
     }
     udp_learn_rtp_peer(ut, from_ip, from_port);
+    rtsp_client_note_rtp(c, ut->track_idx, (const uint8_t *)data, len);
     if (c->receiver) {
         (void)zms_rtp_receiver_input(c->receiver, ut->track_idx, (const uint8_t *)data, len);
     }

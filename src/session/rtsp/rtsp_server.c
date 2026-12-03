@@ -229,6 +229,8 @@ static void on_manager(zn_tcp_session *session, void *user)
         return;
     }
     zn_poller_assert_owner(rs->poller, "rtsp_on_manager");
+    zn_trace("[rtsp] mgr session=%u t=%llu boot=%d", rs->session_no,
+             (unsigned long long)zms_wall_ms(), (int)rs->pl.boot_sent);
     if (!rs->pl.boot_sent) {
         zms_rtsp_session_play_kick(rs);
     } else {

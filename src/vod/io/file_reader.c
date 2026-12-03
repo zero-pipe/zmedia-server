@@ -23,6 +23,9 @@
 #include "zms/util/buf_pool.h"
 #include "zn/util/log.h"
 #include "zn/util/timer.h"
+#include "zn/poller/poller.h"
+#include "zn/platform.h"
+#include "zb/os/sem.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,6 +98,8 @@ struct zms_vod_file_reader {
     int have_audio_cfg;
     int drop_until_sync;
     int pump_hold;
+    /* 销毁中：mp4_tick 看到后立即放弃，避免在正在释放的 reader 上工作。 */
+    int closing;
     zms_vod_flv_index *flv_index;
 };
 
@@ -111,6 +116,61 @@ static int mp4_owns_source_meta(const zms_vod_file_reader *r)
     }
     return !r->src->publisher_ctx || r->src->publisher_ctx == (void *)r ||
            (r->owner_ctx && r->src->publisher_ctx == r->owner_ctx);
+}
+
+typedef struct mp4_poller_gate {
+    zb_sem *done;
+} mp4_poller_gate;
+
+static void mp4_poller_gate_open(void *user)
+{
+    mp4_poller_gate *g = (mp4_poller_gate *)user;
+
+    if (g && g->done) {
+        zb_sem_post(g->done, 1);
+    }
+}
+
+/*
+ * 在 reader 所属 poller 上加一道屏障：投递一个空任务，等它在本线程登记完成。
+ *
+ * mp4_tick 跑在 poller 线程，zn_timer_stop 只保证不再重挂，**不会等待已经在跑的
+ * 那一轮 mp4_pump**。跨线程直接销毁/seek/reset fifo 时，若回调仍在执行，就会和
+ * 本线程并发改同一份 demux/fifo；若先 free reader/fifo，回调则踩已释放内存（实机
+ * 表现为 ntdll 里 c0000005，fifo 的 mutex 已被销毁）。
+ *
+ * 屏障与定时器回调在同一线程串行执行：等到信号量，说明回调那一轮必定已经结束。
+ * 用 zb_sem 定时等待（与 znet 自身 zn_poller_del_sync 同款原语），不用 zn_sleep_ms
+ * 轮询——见 concurrency-contract C-5/C-10。等待有上限；超时宁可漏掉闸门对象，
+ * 也不留悬空指针（任务可能仍在队列里，稍后才会访问 g）。
+ */
+static void reader_wait_poller_idle(zms_vod_file_reader *r)
+{
+    mp4_poller_gate *g;
+
+    if (!r || !r->poller || !zn_poller_is_running(r->poller) ||
+        zn_poller_is_current_thread(r->poller)) {
+        return;
+    }
+    g = (mp4_poller_gate *)calloc(1, sizeof(*g));
+    if (!g) {
+        return;
+    }
+    g->done = zb_sem_create(0);
+    if (!g->done) {
+        free(g);
+        return;
+    }
+    if (zn_poller_async(r->poller, mp4_poller_gate_open, g, 0) != ZN_OK) {
+        zb_sem_destroy(g->done);
+        free(g);
+        return;
+    }
+    if (zb_sem_timedwait(g->done, 500) == ZB_OK) {
+        zb_sem_destroy(g->done);
+        free(g);
+    }
+    /* 超时：g / g->done 故意泄漏——投递的任务可能还没跑，提前释放即悬空。 */
 }
 
 static uint32_t mp4_read_be_size(const uint8_t *p, int nalu_bytes)
@@ -932,7 +992,7 @@ static int mp4_pump(zms_vod_file_reader *r)
 static void mp4_tick(void *user)
 {
     zms_vod_file_reader *r = (zms_vod_file_reader *)user;
-    if (!r || r->pump_hold) {
+    if (!r || r->pump_hold || r->closing) {
         return;
     }
     (void)mp4_pump(r);
@@ -1112,7 +1172,7 @@ void zms_vod_file_reader_prefill(zms_vod_file_reader *r)
  *   6. 最后做有限预填，让播放端一起播就有数据。
  * 返回实际定位到的毫秒（会被 duration 钳制；失败回退为 0）。
  */
-uint64_t zms_vod_file_reader_seek_ms(zms_vod_file_reader *r, uint64_t ms)
+static uint64_t mp4_seek_ms_impl(zms_vod_file_reader *r, uint64_t ms)
 {
     int i;
     int64_t ts;
@@ -1128,6 +1188,9 @@ uint64_t zms_vod_file_reader_seek_ms(zms_vod_file_reader *r, uint64_t ms)
         zn_timer_stop(r->timer);
         timer_was = 1;
     }
+    /* 定时器可能仍有一轮 mp4_tick 在 poller 线程里跑；本函数会重置 fifo/demux 状态
+     * 并直接泵送，先在 poller 上加屏障，避免与在途回调并发改同一份 demux。 */
+    reader_wait_poller_idle(r);
     zms_vod_buffer_reset(r->fifo);
     r->eof = 0;
     r->clock_armed = 0;
@@ -1170,6 +1233,69 @@ uint64_t zms_vod_file_reader_seek_ms(zms_vod_file_reader *r, uint64_t ms)
     return ms;
 }
 
+typedef struct mp4_seek_task {
+    zms_vod_file_reader *r;
+    uint64_t ms;
+    uint64_t out;
+    zb_sem *done;
+} mp4_seek_task;
+
+static void mp4_seek_task_run(void *user)
+{
+    mp4_seek_task *t = (mp4_seek_task *)user;
+
+    t->out = mp4_seek_ms_impl(t->r, t->ms);
+    if (t->done) {
+        zb_sem_post(t->done, 1);
+    }
+}
+
+uint64_t zms_vod_file_reader_seek_ms(zms_vod_file_reader *r, uint64_t ms)
+{
+    /*
+     * 归属线程纪律：seek 会重置 fifo/demux 并同步泵送。若调用线程不是 reader 的
+     * poller，必须把整个 seek 投递到 poller 上执行，与定时 tick 串行——否则两线程
+     * 并发改同一份 demux（实机 soak 见 tick 与 seek 并发），写错置状态后崩溃只是
+     * 概率问题。投递后用 zb_sem 定时等待结果（znet 自身 zn_poller_del_sync 同款），
+     * 不用 zn_sleep_ms 轮询；超时宁可泄漏任务对象，也不能让 poller 里排队的那次
+     * seek 去解引用已释放的栈锁。
+     */
+    if (!r) {
+        return 0;
+    }
+    if (r->poller && zn_poller_is_running(r->poller) &&
+        !zn_poller_is_current_thread(r->poller)) {
+        mp4_seek_task *t;
+        uint64_t out;
+
+        t = (mp4_seek_task *)calloc(1, sizeof(*t));
+        if (!t) {
+            return 0;
+        }
+        t->r = r;
+        t->ms = ms;
+        t->done = zb_sem_create(0);
+        if (!t->done) {
+            free(t);
+            return 0;
+        }
+        if (zn_poller_async(r->poller, mp4_seek_task_run, t, 0) != ZN_OK) {
+            zb_sem_destroy(t->done);
+            free(t);
+            return 0;
+        }
+        if (zb_sem_timedwait(t->done, 5000) != ZB_OK) {
+            zn_warn("vod: seek on poller timeout reader=%s", r->path);
+            return 0; /* 泄漏 t / t->done：任务可能仍在队列里，稍后才访问 t。 */
+        }
+        out = t->out;
+        zb_sem_destroy(t->done);
+        free(t);
+        return out;
+    }
+    return mp4_seek_ms_impl(r, ms);
+}
+
 void zms_vod_file_reader_prepare_play(zms_vod_file_reader *r)
 {
     (void)zms_vod_file_reader_seek_ms(r, 0);
@@ -1187,14 +1313,20 @@ static void mp4_bind_poller(zms_vod_file_reader *r, zn_poller *poller, int max_p
         zn_timer_stop(r->timer);
         r->timer = NULL;
     }
+    /* zn_timer_stop 不等在途回调：若本 reader 之前已绑在某个 poller 上，此刻可能
+     * 还有一轮 mp4_tick 在旧 poller 线程里跑。改归属前先在旧 poller 上加屏障。 */
+    reader_wait_poller_idle(r);
     r->poller = poller;
     if (poller) {
-        r->timer = zn_timer_start(poller, MP4_TICK_MS, 1, mp4_tick, r);
+        /* 先预填、后起定时器。预填在调用者线程执行，而定时泵在 poller 线程执行；
+         * 若先起定时器，poller 可能在预填进行中就并发进入 mp4_pump，两线程同时
+         * 改同一个 demux 状态（buf/pending/eof），造成堆损坏（0xc0000374）。 */
         if (max_prefill_loops <= 0) {
             mp4_prefill(r);
         } else {
             mp4_prefill_limited(r, max_prefill_loops);
         }
+        r->timer = zn_timer_start(poller, MP4_TICK_MS, 1, mp4_tick, r);
     }
 }
 
@@ -1213,12 +1345,15 @@ void zms_vod_file_reader_close(zms_vod_file_reader *r)
     if (!r) {
         return;
     }
-    /* 先停定时器与暂存，再释放缓冲与 demux：定时器停之前可能刚在别的线程跑过
-     * 一轮 pump，停掉后本函数独占资源，顺序上安全。 */
+    r->closing = 1;
+    /* 先停定时器与暂存，再释放缓冲与 demux。zn_timer_stop 只保证不再重挂，
+     * 不等待已经在跑的那一轮 mp4_tick；必须再在 poller 上加屏障，确认回调已
+     * 结束，否则这里 free reader/fifo 后回调会踩已释放内存。 */
     if (r->timer) {
         zn_timer_stop(r->timer);
         r->timer = NULL;
     }
+    reader_wait_poller_idle(r);
     pending_clear(&r->pending);
     zms_buf_pool_slot_clear(&r->scratch, &r->scratch_cap);
     free(r->annexb_buf);

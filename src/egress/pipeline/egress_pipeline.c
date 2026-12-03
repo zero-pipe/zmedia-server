@@ -1119,6 +1119,8 @@ int zms_egress_pipeline_pump_live(zms_egress_pipeline *p, int frame_budget, int 
         clk0 = zms_rtp_muxer_play_clock(p->rtsp_mux);
         epoch0 = clk0 && zms_egress_clock_epoch_locked(clk0);
         catchup0 = live && live->live_catchup_done && *live->live_catchup_done;
+        zn_trace("[egress] tick session=%u t=%llu lag=%zu woke=%d epoch=%d catchup=%d",
+                 session_no, (unsigned long long)zms_wall_ms(), lag, woke, epoch0, catchup0);
         if (!zms_egress_live_should_pump(rd, woke, catchup0, epoch0)) {
             return frames;
         }

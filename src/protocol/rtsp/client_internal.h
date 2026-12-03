@@ -85,10 +85,21 @@ struct zms_rtsp_client {
     int reconnect_delay_ms;
     int failed_count;
     zn_poller_timer *retry_timer;
+    /* 拉流活性看门狗 + 保活（对齐 ZLMediaKit RtspPlayer）。 */
+    zn_timer *watch_timer;
+    uint64_t last_rtp_ms;       /**< 最近一次收到 RTP 的单调时钟 */
+    uint64_t last_keepalive_ms; /**< 最近一次发保活的单调时钟 */
+    int media_timeout_ms;       /**< 0=关闭 */
+    int keepalive_interval_ms;  /**< 0=关闭 */
+    int beat_rtcp;              /**< 保活交替：1=本次发 RTCP RR，0=发信令 */
+    int get_parameter_ok;       /**< 服务器 OPTIONS 声明支持 GET_PARAMETER */
+    uint32_t track_ssrc[ZMS_SDP_TRACK_MAX]; /**< 从 RTP 头学到的远端 SSRC */
 };
 
 void rtsp_client_emit_rtp_frame(zms_rtsp_client *c, int track_index, const zms_rtp_packet *pkt);
 void rtsp_client_fail(zms_rtsp_client *c, zn_err_t err);
+/** 记录一次 RTP 到达（刷新看门狗并学习远端 SSRC）；TCP/UDP 收包路径均调用。 */
+void rtsp_client_note_rtp(zms_rtsp_client *c, int track_index, const uint8_t *data, size_t len);
 
 void rtsp_client_udp_teardown(zms_rtsp_client *c);
 zn_err_t rtsp_client_udp_prepare_track(zms_rtsp_client *c, unsigned track_idx);

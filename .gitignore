@@ -4,6 +4,7 @@ scripts/
 build-*/
 build_win/
 build_zm/
+build_verify/
 build-scan/
 out/
 cmake-build-*/

@@ -6,6 +6,7 @@
 #include "zms/vod/io/source.h"
 #include "zms/core/stream/hub.h"
 #include "zn/util/log.h"
+#include "zn/poller/poller.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,6 +19,7 @@ struct zms_vod_play_lane {
     zms_vod_buffer_reader *fifo_rd;
     zms_vod_reader *pub_hold;
     zms_media_source *source;
+    zn_poller *poller;
 };
 
 static void vod_lane_pub_hold(zms_media_source *src, zms_vod_reader *pub)
@@ -78,6 +80,7 @@ zms_vod_play_lane *zms_vod_play_lane_open(const zms_media_source *src, zn_poller
     if (!lane->fifo) {
         goto fail;
     }
+    lane->poller = poller;
 
     memset(&opts, 0, sizeof(opts));
     opts.file_path = path;
@@ -115,8 +118,10 @@ fail:
     return NULL;
 }
 
-void zms_vod_play_lane_close(zms_vod_play_lane *lane)
+static void vod_lane_destroy(void *user)
 {
+    zms_vod_play_lane *lane = (zms_vod_play_lane *)user;
+
     if (!lane) {
         return;
     }
@@ -132,6 +137,22 @@ void zms_vod_play_lane_close(zms_vod_play_lane *lane)
     zms_vod_buffer_destroy(lane->fifo);
     lane->fifo = NULL;
     free(lane);
+}
+
+void zms_vod_play_lane_close(zms_vod_play_lane *lane)
+{
+    if (!lane) {
+        return;
+    }
+    /* 解复用定时器（mp4_tick -> mp4_pump -> zms_vod_buffer_*）跑在 poller 线程上，
+     * zn_timer_stop 只保证不再重挂，并不会等待正在执行的回调。若在其它线程直接
+     * 释放 reader/fifo，回调就会对已释放的 fifo 加锁，表现为 ntdll 里的
+     * c0000005（feeefeee 堆填充）崩溃。销毁统一投递回 poller 线程执行，同线程
+     * 串行，回调不可能与销毁并发。 */
+    if (lane->poller && zn_poller_async(lane->poller, vod_lane_destroy, lane, 1) == ZN_OK) {
+        return;
+    }
+    vod_lane_destroy(lane);
 }
 
 zms_vod_buffer_reader *zms_vod_play_lane_buffer_reader(zms_vod_play_lane *lane)
