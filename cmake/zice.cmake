@@ -1,6 +1,6 @@
 # zice: vendored under zice (ireader/sdk subset).
 
-set(_ZMS_ZICE_VENDOR "${CMAKE_CURRENT_SOURCE_DIR}/zice")
+set(_ZMS_ZICE_VENDOR "${CMAKE_CURRENT_SOURCE_DIR}/libs/zice")
 
 if(NOT ZMS_ZICE_ROOT)
     set(ZMS_ZICE_ROOT "${_ZMS_ZICE_VENDOR}" CACHE PATH "Path to ireader zice tree (default: zice)")

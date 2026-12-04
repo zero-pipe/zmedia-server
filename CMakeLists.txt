@@ -37,8 +37,8 @@ if (ZN_BUILD_TESTS OR ZMS_BUILD_TESTS)
     enable_testing()
 endif ()
 
-set(_ZMS_ZNET "${CMAKE_CURRENT_SOURCE_DIR}/znet/CMakeLists.txt")
-set(_ZMS_KIT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/zmedia")
+set(_ZMS_ZNET "${CMAKE_CURRENT_SOURCE_DIR}/libs/znet/CMakeLists.txt")
+set(_ZMS_KIT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/libs/zmedia")
 if (NOT EXISTS "${_ZMS_ZNET}")
     message(FATAL_ERROR
         "Missing vendored source znet.\n"
@@ -56,11 +56,11 @@ if(ZN_ENABLE_OPENSSL AND NOT OPENSSL_ROOT_DIR)
     endif()
 endif()
 
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/zbase)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/libs/zbase)
 
-add_subdirectory(znet)
+add_subdirectory(libs/znet)
 
-set(ZMS_KIT "${CMAKE_CURRENT_SOURCE_DIR}/zmedia")
+set(ZMS_KIT "${CMAKE_CURRENT_SOURCE_DIR}/libs/zmedia")
 add_subdirectory(${ZMS_KIT}/libcore)
 add_subdirectory(${ZMS_KIT}/libmpeg)
 add_subdirectory(${ZMS_KIT}/libflv)
@@ -87,7 +87,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/webrtc.cmake)
 
 
 if(ZMS_ENABLE_WEBRTC AND ZMS_HAVE_ZICE)
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/zice)
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/libs/zice)
 endif()
 
 if (ZMS_ENABLE_WEBRTC)
@@ -136,8 +136,8 @@ function(zms_add_layer_target name)
         ${ZMS_KIT}/libmov/source)
     if (ZMS_ENABLE_WEBRTC AND ZMS_HAVE_ZICE)
         target_include_directories(${name} PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/zice/src
-            ${CMAKE_CURRENT_SOURCE_DIR}/zice/include)
+            ${CMAKE_CURRENT_SOURCE_DIR}/libs/zice/src
+            ${CMAKE_CURRENT_SOURCE_DIR}/libs/zice/include)
     endif ()
     target_compile_definitions(${name} PRIVATE ${ZMS_LAYER_DEFS})
     target_link_libraries(${name} PRIVATE
@@ -202,7 +202,7 @@ if (ZMS_ENABLE_WEBRTC)
     if(ZMS_HAVE_ZICE)
         target_compile_definitions(zms PRIVATE ZMS_WEBRTC_USE_ZICE=1)
         target_include_directories(zms PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/zice/src)
+            ${CMAKE_CURRENT_SOURCE_DIR}/libs/zice/src)
         if(WIN32)
             target_compile_definitions(zms PRIVATE OS_WINDOWS=1)
         endif()

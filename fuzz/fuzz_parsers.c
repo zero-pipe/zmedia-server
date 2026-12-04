@@ -6,7 +6,7 @@
  * 不泄漏」，不校验业务语义。用 libFuzzer 的调试构建单独编译：
  *
  *   cc -g -O1 -fsanitize=fuzzer,address,undefined \
- *      -Iinclude -Isrc -Iznet/include -Izbase/include \
+ *      -Iinclude -Isrc -Ilibs/znet/include -Ilibs/zbase/include \
  *      fuzz/fuzz_parsers.c ... -o fuzz_parsers
  *   ./fuzz_parsers -max_total_time=300
  *

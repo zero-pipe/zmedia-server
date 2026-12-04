@@ -42,7 +42,7 @@ if(WIN32)
 endif()
 
 if(MSVC)
-    set(_zms_zice_forced "${ZICE_ROOT}/../cmake/zice_forced.h")
+    set(_zms_zice_forced "${ZICE_ROOT}/../../cmake/zice_forced.h")
     target_compile_options(zice PRIVATE /wd4018 /wd4996 /wd4244)
     target_compile_options(zice PRIVATE "/FI${_zms_zice_forced}")
 else()

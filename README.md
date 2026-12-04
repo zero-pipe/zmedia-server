@@ -177,7 +177,7 @@ WebRTC（WHIP/WHEP）默认已编进去（zice 依赖内置，无需外部包）
 | 依赖 | 路径举例 | 里面要有 |
 |------|----------|----------|
 | OpenSSL | `C:\Program Files\OpenSSL-Win64` | `include\openssl\ssl.h` |
-| zice | 仓库自带 | `zice/` |
+| zice | 仓库自带 | `libs/zice/` |
 
 也可以照着 `cmake/build.local.cmake.example` 写成 `cmake/build.local.cmake`（这个文件已 gitignore）：
 
@@ -239,10 +239,10 @@ examples/        demo_media_server
 tests/           自动化测试（cmake -DZMS_BUILD_TESTS=ON 后 ctest）
 conf/            config.ini 模板
 cmake/           构建脚本，以及 build.local.cmake.example
-znet/           网络、Poller、缓冲、日志（内置源码）
-zbase/          OSAL、容器、字符串、编解码、URI、时间（内置源码）
-zmedia/         FLV / RTP / TS / MP4 / HLS / DASH 等（内置源码）
-zice/           ICE/STUN/TURN（WebRTC 可选，内置源码）
+libs/zbase/     OSAL、容器、字符串、编解码、URI、时间（内置源码）
+libs/znet/      网络、Poller、缓冲、日志（内置源码）
+libs/zmedia/    FLV / RTP / TS / MP4 / HLS / DASH 等（内置源码）
+libs/zice/      ICE/STUN/TURN（WebRTC 可选，内置源码）
 ```
 
 `demo_media_server` 是完整服务进程。

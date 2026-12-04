@@ -15,10 +15,7 @@ indent_size = 2
 [*.md]
 trim_trailing_whitespace = false
 
-# 第三方子模块/厂商代码不强制本仓库风格
-[zbase/**]
-[znet/**]
-[zice/**]
-[zmedia/**]
+# 内置依赖/厂商代码不强制本仓库风格
+[libs/**]
 indent_style = unset
 indent_size = unset
