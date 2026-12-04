@@ -45,10 +45,10 @@ def find_server_binary():
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(here)
     for rel in (
-        os.path.join("build-tests", "examples", "Release", "demo_media_server.exe"),
-        os.path.join("build", "examples", "Release", "demo_media_server.exe"),
-        os.path.join("build", "examples", "demo_media_server"),
-        os.path.join("build-tests", "examples", "demo_media_server"),
+        os.path.join("build-tests", "examples", "Release", "zms_server.exe"),
+        os.path.join("build", "examples", "Release", "zms_server.exe"),
+        os.path.join("build", "examples", "zms_server"),
+        os.path.join("build-tests", "examples", "zms_server"),
     ):
         p = os.path.join(root, rel)
         if os.path.isfile(p):
@@ -215,7 +215,7 @@ def main():
     server = find_server_binary()
     ffmpeg = find_ffmpeg()
     if not server:
-        print("SOAK SKIP: 未找到 demo_media_server（先构建 examples）")
+        print("SOAK SKIP: 未找到 zms_server（先构建 examples）")
         return 0
     if not ffmpeg:
         print("SOAK SKIP: 未找到 ffmpeg（设置 ZMS_FFMPEG）")

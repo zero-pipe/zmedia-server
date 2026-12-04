@@ -30,7 +30,7 @@ docker run --rm -p 1935:1935 -p 8080:8080 -p 8554:8554 \
 
 ```bash
 sudo useradd -r -s /sbin/nologin -d /var/lib/zms zms
-sudo install -Dm755 build/examples/demo_media_server /usr/local/bin/zms-server
+sudo install -Dm755 build/examples/zms_server /usr/local/bin/zms-server
 sudo install -Dm644 conf/config.ini /etc/zms/config.ini
 sudo install -Dm644 deploy/zms.service /etc/systemd/system/zms.service
 sudo mkdir -p /var/lib/zms/record /var/log/zms && sudo chown -R zms:zms /var/lib/zms /var/log/zms

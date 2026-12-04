@@ -40,7 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r zms && useradd -r -g zms -d /var/lib/zms -s /sbin/nologin zms
 
-COPY --from=build /src/build/examples/demo_media_server /usr/local/bin/zms-server
+COPY --from=build /src/build/examples/zms_server /usr/local/bin/zms-server
 COPY conf/config.ini /etc/zms/config.ini
 
 RUN mkdir -p /var/lib/zms/record /var/log/zms \

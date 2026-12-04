@@ -61,8 +61,8 @@ cmake --build build --config Release
 
 编出来的程序：
 
-- Windows：`build\examples\Release\demo_media_server.exe`
-- Linux / macOS：`build/examples/demo_media_server`
+- Windows：`build\examples\Release\zms_server.exe`
+- Linux / macOS：`build/examples/zms_server`
 
 ### 运行
 
@@ -70,8 +70,8 @@ cmake --build build --config Release
 cp conf/config.ini config.ini
 # 端口按需改；本地的 config.ini 已在 gitignore 里
 
-./build/examples/demo_media_server --config config.ini
-# Windows: build\examples\Release\demo_media_server.exe --config config.ini
+./build/examples/zms_server --config config.ini
+# Windows: build\examples\Release\zms_server.exe --config config.ini
 ```
 
 模板里默认端口：RTMP `1935`，RTSP `8554`，HTTP `8080`。WebRTC 信令走 HTTP 端口。
@@ -111,7 +111,7 @@ int main(void)
 }
 ```
 
-链接方式与 `demo_media_server` 相同：`zms` + `znet`。
+链接方式与 `zms_server` 相同：`zms` + `znet`。
 
 嵌入和 API 分层的细节以 `include/zms/sdk.h`、`include/zms/server.h`、
 `src/README.md` 以及头文件注释为准。能力矩阵、URL 规则、线程/鉴权/录制约定、
@@ -235,7 +235,7 @@ Windows 的 OpenSSL 可以用 [Win64 OpenSSL](https://slproweb.com/products/Win3
 ```
 include/zms/     头文件树，与 src/ 同构（core / media / bridge / protocol / publish / play / vod / pull / egress / ops / util）
 src/             实现：core / media / bridge / protocol / publish / play / vod / pull / egress / ops
-examples/        demo_media_server
+examples/        zms_server
 tests/           自动化测试（cmake -DZMS_BUILD_TESTS=ON 后 ctest）
 conf/            config.ini 模板
 cmake/           构建脚本，以及 build.local.cmake.example
@@ -245,7 +245,7 @@ libs/zmedia/    FLV / RTP / TS / MP4 / HLS / DASH 等（内置源码）
 libs/zice/      ICE/STUN/TURN（WebRTC 可选，内置源码）
 ```
 
-`demo_media_server` 是完整服务进程。
+`zms_server` 是完整服务进程。
 
 znet、zbase、zmedia、zice 为内置源码，不依赖 git submodule；更新 ZN / ZM 后重新编译：
 

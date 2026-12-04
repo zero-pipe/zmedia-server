@@ -52,9 +52,9 @@ def find_server_binary():
         return env
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(here)
-    for rel in ("build-tests/examples/Release/demo_media_server.exe",
-                "build/examples/Release/demo_media_server.exe",
-                "build/examples/demo_media_server"):
+    for rel in ("build-tests/examples/Release/zms_server.exe",
+                "build/examples/Release/zms_server.exe",
+                "build/examples/zms_server"):
         p = os.path.join(root, rel)
         if os.path.isfile(p):
             return p
@@ -182,7 +182,7 @@ def stop_pusher(proc):
 def main():
     server, ffmpeg = find_server_binary(), find_ffmpeg()
     if not server or not ffmpeg:
-        print("EX SOAK SKIP: 未找到 demo_media_server 或 ffmpeg")
+        print("EX SOAK SKIP: 未找到 zms_server 或 ffmpeg")
         return 0
     here = os.path.dirname(os.path.abspath(__file__))
     workdir = os.path.join(here, "_soak_tmp")
