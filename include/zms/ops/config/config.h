@@ -225,6 +225,9 @@ typedef struct zms_hook_config {
     int retry_count;
     float retry_delay_sec;
     char media_server_id[64];
+    /** 回调基地址 scheme://host[:port][/前缀]；各 on_* 可只写相对路径，加载后拼接。
+     *  换 IP/端口/域名只改这一处；on_* 写成完整 http(s):// 地址则原样覆盖。 */
+    char base_url[ZMS_CFG_HOOK_URL_MAX];
     char on_stream_changed[ZMS_CFG_HOOK_URL_MAX];
     char on_stream_none_reader[ZMS_CFG_HOOK_URL_MAX];
     char on_play_stop[ZMS_CFG_HOOK_URL_MAX];

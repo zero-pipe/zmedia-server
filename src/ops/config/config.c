@@ -326,6 +326,7 @@ static const zms_cfg_field k_play[] = {
 #define HSSZ(field) sizeof(((zms_config *)0)->hook.field)
 static const zms_cfg_field k_hook[] = {
     {"enable", NULL, ZMS_CFG_F_BOOL, HOFF(enable), 0, NULL},
+    {"base_url", "baseUrl", ZMS_CFG_F_STR, HOFF(base_url), HSSZ(base_url), NULL},
     {"timeout_sec", "timeoutSec", ZMS_CFG_F_FLOAT, HOFF(timeout_sec), 0, NULL},
     {"retry", NULL, ZMS_CFG_F_INT, HOFF(retry_count), 0, NULL},
     {"retry_delay", NULL, ZMS_CFG_F_FLOAT, HOFF(retry_delay_sec), 0, NULL},
@@ -634,6 +635,40 @@ void zms_config_default(zms_config *cfg)
     zms_egress_pacing_defaults(&cfg->play.pacing);
 }
 
+/* 把事件相对路径拼到 [hook] base_url：空/绝对 URL/无 base 时保持原值。 */
+static void hook_join_url(const char *base, char *io, size_t cap)
+{
+    char tmp[ZMS_CFG_HOOK_URL_MAX];
+    size_t bl;
+    const char *rel;
+
+    if (!io || cap == 0 || !io[0] || !base || !base[0] || strstr(io, "://")) {
+        return;
+    }
+    bl = strlen(base);
+    while (bl > 0 && base[bl - 1] == '/') {
+        --bl;
+    }
+    rel = io;
+    while (*rel == '/') {
+        ++rel;
+    }
+    snprintf(tmp, sizeof(tmp), "%.*s/%s", (int)bl, base, rel);
+    snprintf(io, cap, "%s", tmp);
+}
+
+static void zms_hook_resolve_urls(zms_config *cfg)
+{
+    const char *b = cfg->hook.base_url;
+
+    hook_join_url(b, cfg->hook.on_stream_changed, sizeof(cfg->hook.on_stream_changed));
+    hook_join_url(b, cfg->hook.on_stream_none_reader,
+                  sizeof(cfg->hook.on_stream_none_reader));
+    hook_join_url(b, cfg->hook.on_play_stop, sizeof(cfg->hook.on_play_stop));
+    hook_join_url(b, cfg->hook.on_server_started, sizeof(cfg->hook.on_server_started));
+    hook_join_url(b, cfg->hook.on_server_keepalive, sizeof(cfg->hook.on_server_keepalive));
+}
+
 zn_err_t zms_config_load_ini(zms_config *cfg, const char *path)
 {
     if (!cfg || !path) {
@@ -688,6 +723,7 @@ zn_err_t zms_config_load_ini(zms_config *cfg, const char *path)
         }
     }
     fclose(fp);
+    zms_hook_resolve_urls(cfg);
     if (unknown_keys) {
         zn_warn("config: %u unknown entries ignored in %s", unknown_keys, path);
     }
