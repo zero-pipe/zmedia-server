@@ -26,6 +26,9 @@ option(ZN_ENABLE_OPENSSL "Enable OpenSSL TLS client (zn_tls_client)" ON)
 option(ZMS_BUILD_SHARED "Build shared ZMS library" OFF)
 option(ZMS_ENABLE_SRT "Build SRT transport support (requires libsrt)" OFF)
 option(ZMS_BUILD_TESTS "Build ZMS automated tests (Stable SDK lifecycle)" OFF)
+# 作为子工程被宿主（如 zstorage）以 add_subdirectory 内联时置 ON：
+# 跳过安装规则，避免把 zms/znet 的产物与头文件写进宿主的安装前缀。
+option(ZMS_AS_SUBPROJECT "Included via add_subdirectory into a host build" OFF)
 
 # Local overrides (paths, feature toggles) — run tools/configure.ps1 or configure.sh
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/build.local.cmake OPTIONAL)
@@ -266,18 +269,20 @@ if (ZMS_BUILD_FUZZ)
     add_subdirectory(fuzz)
 endif ()
 
-install(TARGETS zms
-    ARCHIVE DESTINATION lib
-    LIBRARY DESTINATION lib
-    RUNTIME DESTINATION bin
-)
-# WebRTC 使能时 zms.a 引用 zice 的 ice_agent_* 符号；宿主静态链接需要同批安装。
-if(TARGET zice)
-    install(TARGETS zice
+if (NOT ZMS_AS_SUBPROJECT)
+    install(TARGETS zms
         ARCHIVE DESTINATION lib
         LIBRARY DESTINATION lib
         RUNTIME DESTINATION bin
     )
-endif()
-install(DIRECTORY include/zms DESTINATION include
-    FILES_MATCHING PATTERN "*.h")
+    # WebRTC 使能时 zms.a 引用 zice 的 ice_agent_* 符号；宿主静态链接需要同批安装。
+    if(TARGET zice)
+        install(TARGETS zice
+            ARCHIVE DESTINATION lib
+            LIBRARY DESTINATION lib
+            RUNTIME DESTINATION bin
+        )
+    endif()
+    install(DIRECTORY include/zms DESTINATION include
+        FILES_MATCHING PATTERN "*.h")
+endif ()
