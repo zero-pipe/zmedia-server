@@ -257,15 +257,17 @@ set_target_properties(zms PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 
-if (ZN_BUILD_EXAMPLES AND (ZN_HAVE_EPOLL OR ZN_HAVE_WEPOLL OR ZN_HAVE_SELECT))
+# 作为子工程内联时（ZMS_AS_SUBPROJECT=ON）不构建 zms 自带的 examples/tests/fuzz：
+# 宿主（如 zstorage）有自己的同名开关与目标，避免 ZN_BUILD_EXAMPLES 等同名缓存变量冲突。
+if (NOT ZMS_AS_SUBPROJECT AND ZN_BUILD_EXAMPLES AND (ZN_HAVE_EPOLL OR ZN_HAVE_WEPOLL OR ZN_HAVE_SELECT))
     add_subdirectory(examples)
 endif ()
 
-if (ZMS_BUILD_TESTS)
+if (NOT ZMS_AS_SUBPROJECT AND ZMS_BUILD_TESTS)
     add_subdirectory(tests)
 endif ()
 
-if (ZMS_BUILD_FUZZ)
+if (NOT ZMS_AS_SUBPROJECT AND ZMS_BUILD_FUZZ)
     add_subdirectory(fuzz)
 endif ()
 
