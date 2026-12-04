@@ -466,3 +466,34 @@ uint32_t zms_mux_av_timeline_pts(zms_mux_av_timeline *m, zms_track_type track, u
     m->last_out_ms[idx] = rel;
     return rel;
 }
+
+uint32_t zms_mux_av_timeline_pts_nondecr(zms_mux_av_timeline *m, zms_track_type track,
+                                         uint32_t ring_pts_ms)
+{
+    unsigned idx = (track == ZMS_TRACK_AUDIO) ? 1u : 0u;
+    uint32_t rel;
+
+    if (!m) {
+        return ring_pts_ms;
+    }
+    if (m->use_shared_origin) {
+        rel = timeline_rel_ms(ring_pts_ms, m->shared_origin_ms);
+        /* 非减：回退钳到上一帧（相等），对齐 ZLM Stamp::revise。 */
+        if (rel < m->last_out_ms[idx]) {
+            rel = m->last_out_ms[idx];
+        }
+        m->last_out_ms[idx] = rel;
+        return rel;
+    }
+
+    if (!m->origin_set[idx]) {
+        m->origin_ms[idx] = ring_pts_ms;
+        m->origin_set[idx] = 1;
+    }
+    rel = timeline_rel_ms(ring_pts_ms, m->origin_ms[idx]);
+    if (rel < m->last_out_ms[idx]) {
+        rel = m->last_out_ms[idx];
+    }
+    m->last_out_ms[idx] = rel;
+    return rel;
+}

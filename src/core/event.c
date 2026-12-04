@@ -366,7 +366,7 @@ void zms_media_linger_cancel(const char *app, const char *stream)
  * 无 poller、无 GOP 缓存或本身就是 VOD）。VOD 排除在外是因为它由点播本身
  * 的生命周期管理，不走“推流断开”语义。
  *
- * 注意 publishing=0 与 mp4_recorder_stop 的位置：录像必须在断流时立即收尾
+ * 注意 publishing=0 与 recorder_stop 的位置：宿主录制器必须在断流时立即收尾，
  * （mp4 文件需要写 moov 尾部），不能跟着 linger 一起延迟，否则录像文件会
  * 一直缺索引、客户端读不了。
  */
@@ -404,8 +404,8 @@ int zms_media_source_linger(zms_media_source *src, zms_media_origin origin)
     zms_media_source_registry_lock();
     src->publishing = 0; /* 保留 GOP/轨道，但不再视为在推 */
     zms_media_source_registry_unlock();
-    if (src->mp4_recorder_stop) {
-        src->mp4_recorder_stop(src); /* 录像在断流时收尾，不跟随 linger 延迟 */
+    if (src->recorder_stop) {
+        src->recorder_stop(src); /* 宿主录制器在断流时收尾/封口 */
     }
     zn_info("[event] linger app=%s stream=%s ms=%d origin=%s", ctx->tuple.app, ctx->tuple.stream,
              g_ctx.continue_push_ms, zms_media_origin_str(origin));
@@ -444,11 +444,11 @@ void zms_media_event_publish_fini(zms_media_source *src, zms_media_origin origin
     if (!src) {
         return;
     }
-    /* 先停录像（写 moov 收尾），再判断 publishing：即使本函数被重复调用、
-     * 或源从未进入 publishing，录像也应被正确关闭。publishing 已为 0 时
-     * 提前返回，避免向 webhook 重复发 unregister。 */
-    if (src->mp4_recorder_stop) {
-        src->mp4_recorder_stop(src);
+    /* 先停宿主录制器，再判断 publishing：即使本函数被重复调用、或源从未
+     * 进入 publishing，录制器也应被正确关闭。publishing 已为 0 时提前返回，
+     * 避免向 webhook 重复发 unregister。 */
+    if (src->recorder_stop) {
+        src->recorder_stop(src);
     }
     zms_media_source_registry_lock();
     if (!src->publishing) {

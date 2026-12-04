@@ -91,6 +91,14 @@ struct zms_egress_pipeline {
     int zm_flv_failed;
 };
 
+/* C-2 亲和断言：本文件所有入口须在属主 poller 线程调用（仅 ZN_DEBUG_AFFINITY 生效）。 */
+static void egress_assert_owner(zms_egress_pipeline *p, const char *what)
+{
+    if (p) {
+        zn_poller_assert_owner(p->io_poller, what);
+    }
+}
+
 static void *egress_slot_resize(zms_egress_pipeline *p, uint8_t **data, size_t *cap, size_t len)
 {
     if (!data || !cap || len == 0) {
@@ -159,7 +167,9 @@ static uint32_t egress_flv_out_ts_ex(const zms_egress_flv_bind *flv, const zms_g
     zms_track_type track = (type_id == ZMS_FLV_TAG_VIDEO) ? ZMS_TRACK_VIDEO : ZMS_TRACK_AUDIO;
 
     if (flv && flv->timeline && slot) {
-        return zms_mux_av_timeline_pts(flv->timeline, track, slot->dts_ms);
+        /* T-1：FLV/RTMP wire 采用非减钳制（回退钳到相等），对齐 ZLM；
+         * HLS/DASH/MP4 仍用 +1（zms_mux_av_timeline_pts）避免零时长样本。 */
+        return zms_mux_av_timeline_pts_nondecr(flv->timeline, track, slot->dts_ms);
     }
     return slot ? slot->dts_ms : 0;
 }
@@ -635,8 +645,9 @@ static int egress_flv_live_step(zms_egress_pipeline *p, zms_egress_flv_tag *out,
     lag = zms_gop_reader_lag(rd);
     catchup = zms_egress_live_lag_catchup(lag);
     catchup_done = live && live->live_catchup_done && *live->live_catchup_done;
-    /* GOP catchup 后 lag<=16 时启用 pacing。 */
-    pace = catchup_done && !catchup && !(live && live->low_latency);
+    /* T-7：默认对齐 ZLM——出流端不按墙钟 pacing（pace=0），收到即发；平滑归源端。
+     * 需要低抖可配 flv_live_pace=1 恢复墙钟门控（catchup 后 lag 小才节流）。 */
+    pace = ZMS_EGRESS_FLV_LIVE_PACE && catchup_done && !catchup && !(live && live->low_latency);
 
     if (zms_egress_live_peek_paced(rd, &peek, clk, pace, read_timeout_ms) <= 0) {
         return 0;
@@ -698,6 +709,7 @@ int zms_egress_pipeline_pump_flv_live(zms_egress_pipeline *p, int frame_budget, 
     int frames = 0;
     int pump_budget;
 
+    egress_assert_owner(p, "egress_pump_flv_live");
     if (!p || !p->reader || !p->has_flv || p->wire != ZMS_WIRE_FORMAT_RTMP) {
         return 0;
     }
@@ -808,6 +820,7 @@ int zms_egress_pipeline_pull_flv_live(zms_egress_pipeline *p, zms_egress_flv_tag
                                       int read_timeout_ms, unsigned session_no,
                                       const zms_egress_live_state *live)
 {
+    egress_assert_owner(p, "egress_pull_flv_live");
     return egress_flv_pull_one_live(p, out, read_timeout_ms, session_no, live);
 }
 
@@ -1085,6 +1098,7 @@ int zms_egress_pipeline_pump_live(zms_egress_pipeline *p, int frame_budget, int 
     int frames = 0;
     int pump_budget;
 
+    egress_assert_owner(p, "egress_pump_live");
     if (!p || !p->reader || !p->rtsp_mux || p->wire != ZMS_WIRE_FORMAT_RTP) {
         return 0;
     }
@@ -1105,6 +1119,8 @@ int zms_egress_pipeline_pump_live(zms_egress_pipeline *p, int frame_budget, int 
         clk0 = zms_rtp_muxer_play_clock(p->rtsp_mux);
         epoch0 = clk0 && zms_egress_clock_epoch_locked(clk0);
         catchup0 = live && live->live_catchup_done && *live->live_catchup_done;
+        zn_trace("[egress] tick session=%u t=%llu lag=%zu woke=%d epoch=%d catchup=%d",
+                 session_no, (unsigned long long)zms_wall_ms(), lag, woke, epoch0, catchup0);
         if (!zms_egress_live_should_pump(rd, woke, catchup0, epoch0)) {
             return frames;
         }

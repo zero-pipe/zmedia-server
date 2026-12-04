@@ -69,9 +69,6 @@ typedef struct zms_gb28181_opts {
      */
     const char *channels;
 
-    /** 录像根目录（RecordInfo/回放）；空则使用 [record] root */
-    const char *record_root;
-
     /** 服务器 poller pool（可为空：模块内部自建单线程 poller） */
     zn_poller_pool *poller_pool;
 } zms_gb28181_opts;

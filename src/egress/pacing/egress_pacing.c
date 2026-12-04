@@ -62,6 +62,8 @@ void zms_egress_pacing_defaults(zms_egress_pacing *p)
     p->burst_budget = 96u;
     p->flv_budget_live = 48u;
     p->flv_budget_vod = 8u;
+    /* 默认对齐 ZLM：FLV/WS-FLV 出流端不按墙钟 pacing（收到即发）。 */
+    p->flv_live_pace = 0;
     p->vod_catchup_start = 96u;
     p->vod_catchup_seek = 32u;
     p->vod_prefill_lag = 32u;

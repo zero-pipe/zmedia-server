@@ -191,12 +191,8 @@ typedef struct zms_record_config {
     char app[ZMS_APP_MAX];
     char root[ZMS_CFG_PATH_MAX];
     int file_repeat;
-    /** 直播 MP4 单文件最长秒数（默认 180）；到期后在关键帧切文件 */
-    int mp4_max_second;
-    /** 录像根目录总大小上限（MB）；0=不限。超出时删除最旧文件。 */
-    int max_total_mb;
-    /** 录制前检查磁盘剩余（MB）；低于该值暂停录制并告警。0=不检查。 */
-    int free_space_check_mb;
+    /** 回放 app 名（默认 "playback"）；zstorage 槽位回放 RTSP URL 用。 */
+    char playback_app[ZMS_APP_MAX];
 } zms_record_config;
 
 /**
@@ -237,8 +233,6 @@ typedef struct zms_hook_config {
     char on_server_keepalive[ZMS_CFG_HOOK_URL_MAX];
     /** 心跳间隔（秒）；<=0 用默认 30。 */
     int keepalive_interval_sec;
-    /** 直播 MP4 切片落盘通知（对齐 ZLM on_record_mp4） */
-    char on_record_mp4[ZMS_CFG_HOOK_URL_MAX];
     /** 留空表示不过滤；rtsp/rtmp */
     char stream_changed_schemas[ZMS_CFG_SCHEMA_FILTER_MAX];
 } zms_hook_config;
@@ -302,8 +296,6 @@ typedef struct zms_gb28181_config {
     int keepalive_interval;
     /** 通道映射：`<id>:<vhost>/<app>/<stream>`，分号分隔 */
     char channels[1024];
-    /** 录像根目录；空 = [record] root */
-    char record_root[ZMS_CFG_PATH_MAX];
 } zms_gb28181_config;
 
 /** [gb28181_platform] 平台端：接受下级 GB28181 设备注册与查询。 */

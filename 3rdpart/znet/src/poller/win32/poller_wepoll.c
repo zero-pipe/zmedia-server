@@ -1,4 +1,5 @@
 #include "../poller_internal.h"
+#include "../poller_watchdog_internal.h"
 #include "../../net/internal/sock_platform.h"
 #include "zn/poller/poller.h"
 #include "zn/zn_errno.h"
@@ -336,7 +337,7 @@ int zn_poller_poll(zn_poller *p, int timeout_ms)
             out |= ZN_POLL_ERR;
         if (evs[i].events & EPOLLHUP)
             out |= ZN_POLL_HUP;
-        cb(fd, out, user);
+        zn_poller_invoke_cb(p, fd, out, cb, user);
     }
 
     if (p->task_mtx) {

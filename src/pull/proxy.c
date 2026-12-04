@@ -33,6 +33,7 @@
 #include "zn/poller/poller_pool.h"
 #include "zb/os/sync.h"
 #include "zn/util/log.h"
+#include "zms/media/clock.h"
 #include "zn/util/timer.h"
 #include <stdlib.h>
 #include <string.h>
@@ -663,6 +664,9 @@ static void proxy_on_frame(const zms_frame *frame, void *user)
      * config、判关键帧、写 gop_queue。每帧后尝试 publish，覆盖“音视频参数
      * 晚于首帧拿到”的情形。 */
     (void)zms_live_ingest_input_frame(p->ingress, frame);
+    zn_trace("[pull] frame t=%llu track=%d dts=%llu len=%zu key=%d",
+             (unsigned long long)zms_wall_ms(), (int)frame->track,
+             (unsigned long long)frame->dts_ms, frame->size, frame->keyframe);
     proxy_try_publish(p);
 }
 

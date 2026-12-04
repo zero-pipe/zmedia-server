@@ -271,5 +271,13 @@ install(TARGETS zms
     LIBRARY DESTINATION lib
     RUNTIME DESTINATION bin
 )
+# WebRTC 使能时 zms.a 引用 zice 的 ice_agent_* 符号；宿主静态链接需要同批安装。
+if(TARGET zice)
+    install(TARGETS zice
+        ARCHIVE DESTINATION lib
+        LIBRARY DESTINATION lib
+        RUNTIME DESTINATION bin
+    )
+endif()
 install(DIRECTORY include/zms DESTINATION include
     FILES_MATCHING PATTERN "*.h")

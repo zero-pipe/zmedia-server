@@ -545,7 +545,16 @@ static void ingest_rtmp_demux_on_frame(const zms_frame *frame, void *user)
 
     if (frame->track == ZMS_TRACK_VIDEO) {
         uint32_t ts = live_ingest_video_pts(ch, ch->rtmp_ingress.raw_tag_dts_ms);
-        out.dts_ms = out.pts_ms = ts;
+        uint32_t cts = 0;
+
+        /* T-6：保留 AVC CompositionTime（demux 已按 tag 解出 pts=dts+cts）；|cts|>500ms 归零。 */
+        if (frame->pts_ms > frame->dts_ms) {
+            uint64_t d = frame->pts_ms - frame->dts_ms;
+
+            cts = (d > 500u) ? 0u : (uint32_t)d;
+        }
+        out.dts_ms = ts;
+        out.pts_ms = ts + cts;
         if (frame->codec == ZMS_CODEC_H264) {
             zms_live_ingest_h264_annexb_frame_flags(dst, frame->size, &out.config_frame,
                                                     &out.drop_able);

@@ -6,7 +6,6 @@
 #include "bridge/zm_rtp_ingest.h"
 #include "bridge/zm_zms_bridge.h"
 #include "zms/play/dispatch.h"
-#include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "zms/core/event.h"
 #include "zms/media/media_limits.h"
 #include "zms/core/gop/limits.h"
@@ -113,11 +112,10 @@ static void rtsp_record_send_ok(zms_rtsp_session *rs)
 }
 
 /* 接入发布源并回 200。 */
-static void rtsp_record_apply_auth(zms_rtsp_session *rs, int enable_mp4)
+static void rtsp_record_apply_auth(zms_rtsp_session *rs)
 {
     zms_session_publish_opts pubcfg;
 
-    rs->source->enable_mp4 = enable_mp4;
     memset(&pubcfg, 0, sizeof(pubcfg));
     pubcfg.schema = ZMS_SESSION_RTSP;
     if (zms_session_attach_publish(ZMS_SESSION_RTSP, rs, rs->source, &pubcfg) != ZN_OK) {
@@ -127,10 +125,6 @@ static void rtsp_record_apply_auth(zms_rtsp_session *rs, int enable_mp4)
     }
     zms_media_event_publish(rs->source, ZMS_ORIGIN_RTSP_PUSH);
     zms_media_source_set_publisher(rs->source, rs, zms_rtsp_session_publisher_kick);
-    if (rs->source->enable_mp4) {
-        zn_poller *pol = rs->tcp ? zn_tcp_session_poller(rs->tcp) : NULL;
-        (void)zms_mp4_recorder_start(rs->source, pol);
-    }
     rs->mode = ZMS_RTSP_SESSION_MODE_RECORD;
     zn_info("RTSP RECORD 200: app=%s stream=%s tracks=%u transport=%s", rs->app, rs->stream,
              rs->pb.publish_sdp.track_count, rs->rtp_mode == ZMS_RTSP_RTP_UDP ? "udp" : "tcp");
@@ -183,5 +177,5 @@ void zms_rtsp_session_handle_record(zms_rtsp_session *rs, const zms_rtsp_message
         zms_rtsp_session_send_resp(rs, 403, "Forbidden", NULL, NULL, 0);
         return;
     }
-    rtsp_record_apply_auth(rs, dec.enable_mp4);
+    rtsp_record_apply_auth(rs);
 }

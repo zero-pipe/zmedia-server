@@ -45,6 +45,15 @@ typedef struct zms_media_source {
     zms_video_track video;
     zms_audio_track audio;
     int reader_count;
+    /**
+     * 点播 reader 正在打开中。
+     *
+     * register_vod_ex 会按 (vhost,app,stream) 复用同一个源节点，因此两路请求
+     * 可能同时拿到同一个 src 并各自去 open 文件。本标志把“打开”串行化，并保证
+     * 打开失败时只有一个线程注销节点；否则两个线程各自 unregister_vod 会把同一个
+     * 节点 free 两次（进程 0xc0000005）。
+     */
+    int vod_opening;
     int vod_play_lane_ref;
     int publishing;
     int publish_origin;
@@ -54,12 +63,11 @@ typedef struct zms_media_source {
     void (*publisher_kick)(void *ctx, int force);
     /** 直播切片 sidecar 袋（HLS/DASH）；由 egress_segment_recorder 持有。 */
     void *segment_sidecar;
-    /** on_publish 响应 enable_mp4；非 0 时启动直播 MP4 录制器 */
-    int enable_mp4;
-    /** 直播 MP4 录制器（egress_mp4_recorder）；停推时 finalize */
-    void *mp4_recorder;
-    /** 录制器 attach 时注册的停止回调；core 停推时无需认识 egress 头 */
-    void (*mp4_recorder_stop)(zms_media_source *src);
+    /** 控制面 playback/start 记录的段内起始偏移（ms）；RTSP 首个 PLAY 未带 Range 时兜底 */
+    uint64_t vod_initial_seek_ms;
+    /** 宿主业务录制器（如 zstorage）；断流时由 core 代管回调，core 不识别其类型。 */
+    void *recorder;
+    void (*recorder_stop)(zms_media_source *src);
 } zms_media_source;
 
 typedef struct zms_media_source_filter {
@@ -171,6 +179,41 @@ ZMS_API zms_media_source *zms_media_source_register_vod_ex(const char *schema, c
  * 必须在没有读者时才调用（读取器销毁流程的最后一步）。
  */
 ZMS_API void zms_media_source_unregister_vod(zms_media_source *s);
+
+/** zms_media_source_vod_begin_open 的结果 */
+#define ZMS_VOD_OPEN_OK 0         /**< 调用方拿到打开权，负责收尾 */
+#define ZMS_VOD_OPEN_HAS_READER 1 /**< 源已开好，直接复用 */
+#define ZMS_VOD_OPEN_BUSY 2       /**< 别的线程正在打开，稍后重试 */
+
+/**
+ * 点播打开权获取（原子）。
+ *
+ * 与 register_vod_ex 的区别：查找/创建节点、“已有 reader”、“别人正在打开”
+ * 三个判断都在同一把注册表锁内完成，返回的指针不会在调用方拿到锁之前被
+ * 其他线程释放；返回 ZMS_VOD_OPEN_OK 时 vod_opening 已置位，直到调用方收尾。
+ *
+ * @param state 输出 @ref ZMS_VOD_OPEN_OK / HAS_READER / BUSY；失败时为 -1。
+ * @return 节点指针；BUSY 或失败时为 NULL。
+ */
+ZMS_API zms_media_source *zms_media_source_vod_begin_open(const char *schema, const char *vhost,
+                                                          const char *app, const char *stream,
+                                                          int *state);
+/**
+ * 点播打开失败收尾：清 vod_opening 并注销，两步在同一把锁内完成。
+ *
+ * 必须在持有打开权时调用；与“先清标志、再 unregister_vod”相比，没有让其他
+ * 线程拿到“即将释放的节点”的窗口。
+ */
+ZMS_API void zms_media_source_unregister_vod_opened(zms_media_source *s);
+
+/**
+ * 点播打开完成事件（事件驱动，替代 BUSY 轮询）：
+ * - opener 收尾（成功清 vod_opening / 失败注销）后调用 `_signal`。
+ * - 拿到 ZMS_VOD_OPEN_BUSY 的并发请求调用 `_wait(timeout_ms)` 等待后重试 begin_open。
+ * 底层是 zb_sem（与 znet zn_poller_del_sync 同款），不占用 CPU 轮询。
+ */
+ZMS_API void zms_media_source_vod_open_signal(void);
+ZMS_API void zms_media_source_vod_open_wait(unsigned timeout_ms);
 /** 推流注册：在 stream 后自动加 _id，不抢占同路流 */
 ZMS_API zms_media_source *zms_media_source_register_publish(const char *schema, const char *app,
                                                             const char *stream_requested);

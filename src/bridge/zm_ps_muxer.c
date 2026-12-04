@@ -38,7 +38,7 @@ static int ps_write(void *param, int stream, void *packet, size_t bytes)
     return m->write(m->user, stream, (const uint8_t *)packet, bytes);
 }
 
-zms_zm_ps_muxer *zms_zm_ps_muxer_create(const zms_zm_ps_muxer_opts *opts)
+ZMS_API zms_zm_ps_muxer *zms_zm_ps_muxer_create(const zms_zm_ps_muxer_opts *opts)
 {
     zms_zm_ps_muxer *m;
     struct ps_muxer_func_t func;
@@ -63,7 +63,7 @@ zms_zm_ps_muxer *zms_zm_ps_muxer_create(const zms_zm_ps_muxer_opts *opts)
     return m;
 }
 
-void zms_zm_ps_muxer_destroy(zms_zm_ps_muxer *m)
+ZMS_API void zms_zm_ps_muxer_destroy(zms_zm_ps_muxer *m)
 {
     if (!m) {
         return;
@@ -102,7 +102,7 @@ static int ps_codecid_audio(zms_codec_id codec)
     }
 }
 
-int zms_zm_ps_muxer_add_video(zms_zm_ps_muxer *m, zms_codec_id codec)
+ZMS_API int zms_zm_ps_muxer_add_video(zms_zm_ps_muxer *m, zms_codec_id codec)
 {
     int cid;
 
@@ -116,7 +116,7 @@ int zms_zm_ps_muxer_add_video(zms_zm_ps_muxer *m, zms_codec_id codec)
     return ps_muxer_add_stream(m->ps, cid, NULL, 0);
 }
 
-int zms_zm_ps_muxer_add_audio(zms_zm_ps_muxer *m, zms_codec_id codec)
+ZMS_API int zms_zm_ps_muxer_add_audio(zms_zm_ps_muxer *m, zms_codec_id codec)
 {
     int cid;
 
@@ -130,7 +130,7 @@ int zms_zm_ps_muxer_add_audio(zms_zm_ps_muxer *m, zms_codec_id codec)
     return ps_muxer_add_stream(m->ps, cid, NULL, 0);
 }
 
-int zms_zm_ps_muxer_input_video(zms_zm_ps_muxer *m, int stream_id, const uint8_t *es,
+ZMS_API int zms_zm_ps_muxer_input_video(zms_zm_ps_muxer *m, int stream_id, const uint8_t *es,
                                  size_t len, int keyframe, int64_t pts_90k, int64_t dts_90k)
 {
     int flags = keyframe ? MPEG_FLAG_IDR_FRAME : 0;
@@ -141,7 +141,7 @@ int zms_zm_ps_muxer_input_video(zms_zm_ps_muxer *m, int stream_id, const uint8_t
     return ps_muxer_input(m->ps, stream_id, flags, pts_90k, dts_90k, es, len);
 }
 
-int zms_zm_ps_muxer_input_audio(zms_zm_ps_muxer *m, int stream_id, const uint8_t *es,
+ZMS_API int zms_zm_ps_muxer_input_audio(zms_zm_ps_muxer *m, int stream_id, const uint8_t *es,
                                  size_t len, int64_t pts_90k)
 {
     if (!m || !m->ps || !es || len == 0) {

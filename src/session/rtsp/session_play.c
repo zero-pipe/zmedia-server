@@ -25,6 +25,28 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* 解析 RTSP URL 查询串里的 start=<ms>（纯 RTSP 回放平台只给 rtsp 地址）。 */
+static int rtsp_query_start_ms(const char *params, uint64_t *out)
+{
+    const char *p;
+
+    if (!params || !params[0] || !out)
+        return -1;
+    for (p = params; p && *p; p = strchr(p, '&') ? strchr(p, '&') + 1 : NULL) {
+        if (strncmp(p, "start=", 6) == 0) {
+            char *end = NULL;
+            unsigned long long v = strtoull(p + 6, &end, 10);
+
+            if (end && end != p + 6) {
+                *out = (uint64_t)v;
+                return 0;
+            }
+            return -1;
+        }
+    }
+    return -1;
+}
+
 void zms_rtsp_session_fill_play_ctx(zms_rtsp_session *rs, zms_rtp_play_run_ctx *ctx)
 {
     memset(ctx, 0, sizeof(*ctx));
@@ -330,6 +352,22 @@ void zms_rtsp_session_handle_play(zms_rtsp_session *rs, const zms_rtsp_message *
         if (!is_replay) {
             if (!range_parsed || range_now) {
                 seek_ms = 0;
+            }
+            /* 纯 RTSP 回放的起播偏移来自 URL 的 ?start=<ms>（平台只给 rtsp 地址）。
+             * 客户端显式 npt>0（自带 seek/拖动）仍以客户端为准；兼容旧控制面
+             * playback/start 记录的 vod_initial_seek_ms 作为兜底。 */
+            if (seek_ms == 0) {
+                uint64_t qs = 0;
+
+                if (rtsp_query_start_ms(rs->params, &qs) == 0) {
+                    seek_ms = qs;
+                } else if (rs->source && rs->source->vod_initial_seek_ms > 0) {
+                    seek_ms = rs->source->vod_initial_seek_ms;
+                }
+                if (seek_ms > 0) {
+                    zn_info("RTSP #%u first play: start=%llu ms (range=%s)", rs->session_no,
+                            (unsigned long long)seek_ms, range_req ? range_req : "(none)");
+                }
             }
             did_seek = 1;
         } else if (range_parsed && !range_now) {

@@ -64,6 +64,7 @@ typedef struct zms_hook_host {
 static zms_hook_host g_hosts[ZMS_HOOK_HOST_MAX];
 static int g_host_count;
 
+
 /* ── JSON 拼装 ───────────────────────────────────────────────────────────── */
 
 static int json_append_common(char *body, size_t cap, size_t *len, const char *prefix)
@@ -273,6 +274,28 @@ static int host_ip_lookup(const char *host, char *out, size_t cap)
         }
     }
     return 0;
+}
+
+/**
+ * 主机名是否已是 IP 字面量（IPv4/IPv6）。IP 无需 DNS，可直接放行。
+ *
+ * 宿主业务可能通过 zms_webhook_post_json() 向 init 阶段 5 个内建钩子之外的地址投递
+ * （如 zstorage 的 on_storage_* / on_record_object 常常直接填 IP）；这类地址不会被
+ * resolve_hook_hosts() 缓存，若不放行就会被丢弃。这里只对字面量放行，主机名仍要求
+ * 在 init 阶段解析过（保持"poller 上不做 DNS"的约束）。
+ */
+static int host_is_ip_literal(const char *host)
+{
+    struct in_addr a4;
+    struct in6_addr a6;
+
+    if (!host || !host[0]) {
+        return 0;
+    }
+    if (inet_pton(AF_INET, host, &a4) == 1) {
+        return 1;
+    }
+    return inet_pton(AF_INET6, host, &a6) == 1;
 }
 
 static void req_unlink(zms_hook_req *r)
@@ -570,8 +593,10 @@ static void hook_notify_post(void *user)
     }
     if (host_ip_lookup(r->host, ip, sizeof(ip))) {
         snprintf(r->host, sizeof(r->host), "%s", ip);
+    } else if (host_is_ip_literal(r->host)) {
+        /* 宿主自定义钩子填的是 IP 字面量：无需 DNS，直接放行。 */
     } else {
-        /* poller 上不做 DNS：未在 init 解析过的主机直接放弃。 */
+        /* poller 上不做 DNS：未在 init 解析过的主机名直接放弃。 */
         zn_warn("webhook: host %s not resolved at init, drop notification", r->host);
         free(n->body);
         free(n);
@@ -759,6 +784,24 @@ void zms_webhook_stop_keepalive(void)
     }
 }
 
+int zms_webhook_post_json(const char *url, const char *body)
+{
+    char *copy;
+    size_t len;
+
+    if (!g_webhook_initialized || !g_poller || !url || !url[0] || !body) {
+        return -1;
+    }
+    len = strlen(body);
+    copy = (char *)malloc(len + 1);
+    if (!copy) {
+        return -1;
+    }
+    memcpy(copy, body, len + 1);
+    hook_queue(url, copy, NULL, 0);
+    return 0;
+}
+
 void zms_webhook_on_stream_register(zms_media_source *src, zms_media_origin origin)
 {
     char *body;
@@ -858,132 +901,12 @@ void zms_webhook_on_none_reader(const zms_media_tuple *tuple)
     hook_queue(g_hook.on_stream_none_reader, body, tuple, 1);
 }
 
-static void json_escape_path(const char *in, char *out, size_t out_cap)
-{
-    size_t o = 0;
-
-    if (!out || out_cap == 0) {
-        return;
-    }
-    out[0] = '\0';
-    if (!in) {
-        return;
-    }
-    for (; *in && o + 2 < out_cap; ++in) {
-        char c = *in;
-
-        if (c == '\\') {
-            out[o++] = '/';
-        } else if (c == '"') {
-            if (o + 3 >= out_cap) {
-                break;
-            }
-            out[o++] = '\\';
-            out[o++] = '"';
-        } else {
-            out[o++] = c;
-        }
-    }
-    out[o] = '\0';
-}
-
-static int record_file_to_http_rel(const char *file_path, char *out, size_t out_cap)
-{
-    char norm[ZMS_CFG_PATH_MAX];
-    const char *p;
-    size_t i;
-
-    if (!file_path || !file_path[0] || !out || out_cap == 0) {
-        return 0;
-    }
-    strncpy(norm, file_path, sizeof(norm) - 1);
-    norm[sizeof(norm) - 1] = '\0';
-    for (i = 0; norm[i]; ++i) {
-        if (norm[i] == '\\') {
-            norm[i] = '/';
-        }
-    }
-    p = strstr(norm, "/record/");
-    if (p) {
-        p += 1; /* "record/..." */
-    } else if (strncmp(norm, "record/", 7) == 0) {
-        p = norm;
-    } else if (strncmp(norm, "./record/", 9) == 0) {
-        p = norm + 2;
-    } else {
-        return 0;
-    }
-    if (strstr(p, "..") != NULL) {
-        return 0;
-    }
-    return (size_t)snprintf(out, out_cap, "%s", p) < out_cap;
-}
-
-void zms_webhook_on_record_mp4(const char *app, const char *stream, const char *file_name,
-                               const char *file_path, const char *folder, int64_t file_size,
-                               int64_t start_time, float time_len)
-{
-    char *body;
-    char esc_name[256];
-    char esc_path[ZMS_CFG_PATH_MAX];
-    char esc_folder[ZMS_CFG_PATH_MAX];
-    char esc_url[ZMS_CFG_URL_MAX];
-    char rel[ZMS_CFG_PATH_MAX];
-    char url[ZMS_CFG_URL_MAX];
-    size_t len = 0;
-    int n;
-
-    if (!g_webhook_initialized || !g_hook.on_record_mp4[0]) {
-        return;
-    }
-    body = body_alloc();
-    if (!body) {
-        return;
-    }
-    json_escape_path(file_name ? file_name : "", esc_name, sizeof(esc_name));
-    json_escape_path(file_path ? file_path : "", esc_path, sizeof(esc_path));
-    json_escape_path(folder ? folder : "", esc_folder, sizeof(esc_folder));
-    url[0] = '\0';
-    esc_url[0] = '\0';
-    if (record_file_to_http_rel(file_path, rel, sizeof(rel)) && g_play_host[0] && g_play_http_port) {
-        n = snprintf(url, sizeof(url), "http://%s:%u/%s", g_play_host, g_play_http_port, rel);
-        if (n > 0 && (size_t)n < sizeof(url)) {
-            json_escape_path(url, esc_url, sizeof(esc_url));
-        }
-    }
-    n = snprintf(body, ZMS_HOOK_BODY_MAX,
-                 "{\"app\":\"%s\",\"stream\":\"%s\",\"file_name\":\"%s\",\"file_path\":\"%s\","
-                 "\"folder\":\"%s\",\"file_size\":%lld,\"start_time\":%lld,\"time_len\":%.3f",
-                 app ? app : "", stream ? stream : "", esc_name, esc_path, esc_folder,
-                 (long long)file_size, (long long)start_time, (double)time_len);
-    if (n < 0 || (size_t)n >= ZMS_HOOK_BODY_MAX) {
-        free(body);
-        return;
-    }
-    len = (size_t)n;
-    if (esc_url[0]) {
-        n = snprintf(body + len, ZMS_HOOK_BODY_MAX - len, ",\"url\":\"%s\",\"play_url\":\"%s\"",
-                     esc_url, esc_url);
-        if (n < 0 || (size_t)n >= ZMS_HOOK_BODY_MAX - len) {
-            free(body);
-            return;
-        }
-        len += (size_t)n;
-    }
-    if (json_append_common(body, ZMS_HOOK_BODY_MAX, &len, ",") != 0 ||
-        (size_t)snprintf(body + len, ZMS_HOOK_BODY_MAX - len, "}") >= ZMS_HOOK_BODY_MAX - len) {
-        free(body);
-        return;
-    }
-    hook_queue(g_hook.on_record_mp4, body, NULL, 0);
-}
-
 /* ── 生命周期 ────────────────────────────────────────────────────────────── */
 
 /** 在 init 线程把每个已配置钩子 URL 的主机名解析成 IP（poller 上不再 DNS）。 */
 static void resolve_hook_hosts(void)
 {
-    const char *urls[6];
+    const char *urls[5];
     int n = 0;
 
     urls[n++] = g_hook.on_stream_changed;
@@ -991,7 +914,6 @@ static void resolve_hook_hosts(void)
     urls[n++] = g_hook.on_play_stop;
     urls[n++] = g_hook.on_server_started;
     urls[n++] = g_hook.on_server_keepalive;
-    urls[n++] = g_hook.on_record_mp4;
 
     g_host_count = 0;
     for (int i = 0; i < n; ++i) {

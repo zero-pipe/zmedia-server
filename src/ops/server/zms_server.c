@@ -14,7 +14,6 @@
 #include "zms/publish/ingest/common/protocol_opts.h"
 #include "zms/pull/proxy.h"
 #include "zms/ops/api/webhook/webhook_client.h"
-#include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "zms/ops/config/pull_ssl.h"
 #include "zms/session/http/http_server.h"
 #include "zms/session/rtmp/rtmp_server.h"
@@ -162,7 +161,6 @@ static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
     zms_protocol_opts_set_defaults(&s->cfg.protocol);
     zms_vhost_set_enabled(s->cfg.general.enable_vhost);
     zms_vod_config_apply(&s->cfg);
-    zms_mp4_recorder_configure(&s->cfg.record);
     zms_buf_pool_init(&s->cfg);
     /* 0 会让所有异步 IO 退化到 poller 线程上同步执行：强制至少 1 个线程。 */
     zms_vod_thread_pool_init(s->cfg.general.vod_work_threads > 0 ? s->cfg.general.vod_work_threads
@@ -171,7 +169,6 @@ static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
     zms_device_core_init();
     zms_device_event_init();
     zms_device_ptz_init();
-    zms_device_core_set_record_root(s->cfg.record.root);
     gop_tg = s->cfg.general.gop_target_gops;
     if (gop_tg == 0) {
         gop_tg = ZMS_GOP_QUEUE_TARGET_GOPS;
@@ -569,7 +566,6 @@ static zn_err_t server_start_services(zms_server *s)
         gopts.register_expires = cfg->gb28181.register_expires;
         gopts.keepalive_interval = cfg->gb28181.keepalive_interval;
         gopts.channels = cfg->gb28181.channels;
-        gopts.record_root = cfg->gb28181.record_root;
         gopts.poller_pool = s->poller_pool;
         if (zms_gb28181_start(&gopts) != 0) {
             zn_warn("GB28181 device server start failed");

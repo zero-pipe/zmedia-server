@@ -4,7 +4,7 @@
  */
 #include "ops/api/webapi/webapi_internal.h"
 #include "zms/vod/io/source.h"
-#include "zms/egress/recorder/egress_mp4_recorder.h"
+#include "zms/vod/io/path_guard.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -25,7 +25,7 @@ size_t webapi_handle_load_mp4(const zms_webapi_query_map *q, const zms_web_api_o
     if (!stream || !q->file_path[0]) {
         return webapi_respond_json(ZMS_API_INVALID_ARGS, "missing stream/file_path", NULL, body, body_cap);
     }
-    if (!zms_mp4_recorder_path_under_root(q->file_path)) {
+    if (!zms_vod_path_under_root(q->file_path)) {
         return webapi_respond_json(ZMS_API_INVALID_ARGS, "file_path not under www/record or www", NULL,
                             body, body_cap);
     }
@@ -66,7 +66,7 @@ size_t webapi_handle_delete_record(const zms_webapi_query_map *q, char *body, si
     if (!q->file_path[0]) {
         return webapi_respond_json(ZMS_API_INVALID_ARGS, "missing file_path", NULL, body, body_cap);
     }
-    if (!zms_mp4_recorder_path_under_root(q->file_path)) {
+    if (!zms_vod_path_under_root(q->file_path)) {
         return webapi_respond_json(ZMS_API_INVALID_ARGS, "file_path not under www/record or www", NULL,
                             body, body_cap);
     }

@@ -7,7 +7,6 @@
 #include "zms/device/core/device_event.h"
 #include "zms/device/core/device_ptz.h"
 
-#include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "zms/util/md5.h"
 #include "util/strtok_r.h"
 #include "zn/platform.h"
@@ -838,29 +837,11 @@ static const zms_device_cmd k_gb_queries[] = {
     {"PresetQuery", "query", 0, gb_query_preset},
 };
 
-/* 手动录像控制：Record 开启并立即起 mp4 录制器；StopRecord 停止。
- * 仅对已注册的通道生效，找不到源就静默返回——录像指向不存在的流没有意义。 */
+/* GB28181 Record/StopRecord 属于平台录像业务，由 zstorage 承载；本进程只回 OK。 */
 static void handle_record_cmd(const char *channel_id, const char *cmd)
 {
-    gb_channel ch;
-
-    if (gb_channel_get(channel_id, &ch) != 0) {
-        return;
-    }
-    if (strcasecmp(cmd, "Record") == 0) {
-        zms_media_source *src = gb_channel_source(&ch);
-        if (src) {
-            src->enable_mp4 = 1;
-            (void)zms_mp4_recorder_start(src, g_ctx.poller);
-            zn_info("gb28181: manual record start channel=%s", channel_id);
-        }
-    } else if (strcasecmp(cmd, "StopRecord") == 0) {
-        zms_media_source *src = gb_channel_source(&ch);
-        if (src) {
-            zms_mp4_recorder_stop(src);
-            zn_info("gb28181: manual record stop channel=%s", channel_id);
-        }
-    }
+    zn_info("gb28181: record cmd ignored channel=%s cmd=%s (recording handled by zstorage)",
+            channel_id, cmd);
 }
 
 static int hex_val(char c)
@@ -1195,10 +1176,6 @@ int zms_gb28181_start(const zms_gb28181_opts *opts)
     g_ctx.local_port = opts->local_port ? opts->local_port : 5060;
     g_ctx.register_expires = opts->register_expires > 0 ? opts->register_expires : 3600;
     g_ctx.keepalive_interval = opts->keepalive_interval > 0 ? opts->keepalive_interval : 60;
-    copy_str(g_ctx.record_root, sizeof(g_ctx.record_root),
-             opts->record_root && opts->record_root[0] ? opts->record_root
-                                                       : zms_mp4_recorder_root());
-    zms_device_core_set_record_root(g_ctx.record_root);
 
     platform_ip = g_ctx.platform_ip;
     /* local_ip 未显式配置（或为 0.0.0.0）时动态探测出口地址，写入 Via/Contact/SDP。 */

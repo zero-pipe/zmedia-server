@@ -247,8 +247,6 @@ struct gb28181_ctx {
     int register_expires;
     int keepalive_interval;
 
-    char record_root[512];
-
     zn_poller_pool *pool;
     zn_poller *poller;
     zms_sip_transport *sip;

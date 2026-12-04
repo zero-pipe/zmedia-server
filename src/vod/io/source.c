@@ -8,6 +8,7 @@
 #include "zms/media/container/flv/flv_index.h"
 #include "zms/core/event.h"
 #include "zn/util/log.h"
+#include "zn/platform.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -23,8 +24,17 @@
 
 #define ZMS_VOD_DIR_PATH_MAX (ZMS_CFG_PATH_MAX + ZMS_APP_MAX + ZMS_STREAM_MAX + 4)
 #define ZMS_VOD_M3U8_REL_MAX (ZMS_STREAM_MAX * 2 + 4)
+/* 同一 (vhost,app,stream) 已有人在打开时，本次请求最多等这么久。
+ * 打开失败是毫秒级，成功也就一次文件头解析；等不到就如实报失败，由客户端重试。 */
+#define ZMS_VOD_OPEN_WAIT_MS 2000
 
 static zms_vod_config g_vod_cfg;
+static zms_vod_slot_path_fn g_slot_resolver;
+
+void zms_vod_set_slot_resolver(zms_vod_slot_path_fn fn)
+{
+    g_slot_resolver = fn;
+}
 
 void zms_vod_config_default(zms_vod_config *cfg)
 {
@@ -33,6 +43,7 @@ void zms_vod_config_default(zms_vod_config *cfg)
     }
     memset(cfg, 0, sizeof(*cfg));
     strncpy(cfg->record_app, "vod", sizeof(cfg->record_app) - 1);
+    strncpy(cfg->playback_app, "playback", sizeof(cfg->playback_app) - 1);
     strncpy(cfg->record_root, "./www", sizeof(cfg->record_root) - 1);
     cfg->file_repeat = 0;
 }
@@ -45,6 +56,10 @@ void zms_vod_config_apply(zms_config *cfg)
     zms_vod_config_default(&g_vod_cfg);
     if (cfg->record.app[0]) {
         strncpy(g_vod_cfg.record_app, cfg->record.app, sizeof(g_vod_cfg.record_app) - 1);
+    }
+    if (cfg->record.playback_app[0]) {
+        strncpy(g_vod_cfg.playback_app, cfg->record.playback_app,
+                sizeof(g_vod_cfg.playback_app) - 1);
     }
     /*
      * 点播扫盘根目录保持 ./www（兼容 ./www/vod/*.mp4）。
@@ -446,6 +461,12 @@ int zms_vod_is_record_app(const char *app)
     return app && cfg && cfg->record_app[0] && strcmp(app, cfg->record_app) == 0;
 }
 
+int zms_vod_is_playback_app(const char *app)
+{
+    const zms_vod_config *cfg = zms_vod_config_get();
+    return app && cfg && cfg->playback_app[0] && strcmp(app, cfg->playback_app) == 0;
+}
+
 /*
  * 把 (app, stream) 解析为磁盘文件路径。多级回退的顺序体现了“精确优先”：
  *   1. .flv 包装后缀：剥掉后缀找真实文件，命中即返回（不再尝试加扩展名）；
@@ -531,9 +552,47 @@ zms_media_source *zms_vod_source_open_vhost(const char *vhost, const char *app,
         path = resolved;
     }
 
-    src = zms_media_source_register_vod_ex(ZMS_SCHEMA_RTMP, vhost, app, norm_stream);
-    if (!src) {
-        return NULL;
+    /*
+     * 幂等 + 串行化打开。
+     *
+     * register_vod_ex 会按 (vhost,app,stream) 复用同名节点，而 HTTP playback/start、
+     * RTSP DESCRIBE、RTMP play 可能同时到达，于是两路各自 open 同一个文件：
+     *   - 已经开好：直接复用，绝不再建第二个 reader（第二个 reader 会覆盖
+     *     publisher_ctx，前者变成没人关的孤儿，源销毁后它的定时器仍在回泵 → 踩
+     *     已释放内存）；
+     *   - 正在打开：让出，等对方有结果再判断。否则两路都失败时各自注销同一个
+     *     节点 → double free（进程 0xc0000005 的直接原因）。
+     * “查找 + 判断 + 置打开标志”必须原子完成，所以走 vod_begin_open：如果先
+     * register、再自己加锁判断，中间对方可能已经把节点注销释放，拿到的是野指针。
+     */
+    {
+        uint64_t deadline = zn_monotonic_ms() + ZMS_VOD_OPEN_WAIT_MS;
+        int open_state = -1;
+
+        for (;;) {
+            src = zms_media_source_vod_begin_open(ZMS_SCHEMA_RTMP, vhost, app, norm_stream,
+                                                  &open_state);
+            if (open_state == ZMS_VOD_OPEN_HAS_READER) {
+                return src;
+            }
+            if (open_state == ZMS_VOD_OPEN_OK) {
+                break;
+            }
+            if (open_state != ZMS_VOD_OPEN_BUSY) {
+                return NULL;
+            }
+            {
+                uint64_t now = zn_monotonic_ms();
+
+                if (now >= deadline) {
+                    zn_warn("vod: open busy %s/%s, give up after %d ms", app, norm_stream,
+                            ZMS_VOD_OPEN_WAIT_MS);
+                    return NULL;
+                }
+                /* 事件驱动等待：opener 完成会 post，唤醒后重试，不再 zn_sleep_ms 轮询。 */
+                zms_media_source_vod_open_wait((unsigned)(deadline - now));
+            }
+        }
     }
 
     memset(&opts, 0, sizeof(opts));
@@ -547,14 +606,39 @@ zms_media_source *zms_vod_source_open_vhost(const char *vhost, const char *app,
 
     reader = zms_vod_reader_open(&opts);
     if (!reader) {
-        zms_media_source_unregister_vod(src);
+        /* 本线程持有打开权，是该节点唯一的持有者：清标志 + 注销一步完成，
+         * 保证只会 free 一次，且期间没有别的线程能拿到这个节点。 */
+        zms_media_source_unregister_vod_opened(src);
         return NULL;
     }
 
-    src->publisher_ctx = reader;
-    zms_media_source_set_publisher(src, reader, NULL);
-    zms_media_event_publish(src, ZMS_ORIGIN_MP4_VOD);
+    /*
+     * 先完成绑定/同步预填，再把 reader 交给其它线程。
+     *
+     * bind_poller 内部会同步预填（mp4_prefill，耗时可达数十毫秒）。若在此之前
+     * 就 publish_ctx=reader 且 vod_opening=0，其它线程（典型：media poller 上的
+     * none_reader）此刻 reader_count/lane_ref 仍为 0，会把“还在预填”的 reader
+     * 当成无人使用的孤儿 stop/close 掉，预填线程随即踩已释放的 demux。在此阶段
+     * vod_opening 仍为 1：unregister 会推迟；publisher_ctx 为 NULL：stop 也拿不到
+     * 这个 reader。
+     */
     zms_vod_reader_bind_poller(reader, poller);
+
+    /* 打开文件期间可能有别的线程抢先开好，这里再确认一次，输的一方只关自己的
+     * reader，绝不覆盖共享的 publisher_ctx。 */
+    zms_media_source_registry_lock();
+    src->vod_opening = 0;
+    if (src->publisher_ctx) {
+        zms_media_source_registry_unlock();
+        zms_media_source_vod_open_signal();
+        zms_vod_reader_close(reader);
+        return src;
+    }
+    src->publisher_ctx = reader;
+    src->publisher_kick = NULL;
+    zms_media_source_registry_unlock();
+    zms_media_source_vod_open_signal();
+    zms_media_event_publish(src, ZMS_ORIGIN_MP4_VOD);
     zn_info("vod: started %s -> vhost=%s %s/%s", path, src->vhost, app, norm_stream);
     return src;
 }
@@ -572,6 +656,16 @@ void zms_vod_source_stop(zms_media_source *src)
     zms_vod_reader *reader;
 
     if (!src || !zms_media_source_is_vod(src)) {
+        return;
+    }
+    /*
+     * 还有读者/lane 在用：绝不在此释放。回放停止一律交给 none_reader 路径
+     * （reader_count 归零、延迟回收、在 media poller 上执行）。这样拖动时旧会话
+     * teardown 与新会话接上之间，源不会被提前 free（修复销毁期 UAF）。
+     */
+    if (zms_media_source_reader_count(src) > 0 || src->vod_play_lane_ref > 0) {
+        zn_info("vod: stop deferred app=%s stream=%s readers=%d lane_ref=%d", src->app, src->stream,
+                 zms_media_source_reader_count(src), src->vod_play_lane_ref);
         return;
     }
     reader = (zms_vod_reader *)src->publisher_ctx;
@@ -609,15 +703,27 @@ zms_media_source *zms_vod_source_find_or_open_ex(const char *schema, const char 
     }
 
     cfg = zms_vod_config_get();
-    /* 只有“点播 app”（默认 vod）才按需从磁盘拉起；其他 app 视作纯直播/推流，
-     * 找不到源就如实返回 NULL，绝不擅自读盘。 */
-    if (strcmp(app, cfg->record_app) != 0) {
-        return NULL;
-    }
     if (!poller) {
         poller = zms_media_events_poller();
     }
     if (!poller) {
+        return NULL;
+    }
+    /* 回放 app（默认 playback）：stream 末尾数字即槽位号，经存储层解析器映射到
+     * .zslot 绝对路径后直接打开。回放纯 RTSP——DESCRIBE 到此即可拉起源，不经过
+     * HTTP playback/start，避免控制面线程与媒体面并发开关源。 */
+    if (zms_vod_is_playback_app(app) && g_slot_resolver) {
+        char slot_path[ZMS_CFG_PATH_MAX];
+
+        if (g_slot_resolver(app, stream, slot_path, sizeof(slot_path)) == 0) {
+            return zms_vod_source_open_vhost(vhost, app, canon[0] ? canon : stream, slot_path,
+                                             poller);
+        }
+        return NULL;
+    }
+    /* 只有“点播 app”（默认 vod）才按需从磁盘拉起；其他 app 视作纯直播/推流，
+     * 找不到源就如实返回 NULL，绝不擅自读盘。 */
+    if (strcmp(app, cfg->record_app) != 0) {
         return NULL;
     }
     return zms_vod_source_open_vhost(vhost, app, canon[0] ? canon : stream, NULL, poller);
@@ -643,6 +749,13 @@ uint64_t zms_vod_source_seek_ms(zms_media_source *src, uint64_t ms)
         return 0;
     }
     return zms_vod_reader_seek_ms((zms_vod_reader *)src->publisher_ctx, ms);
+}
+
+void zms_vod_source_set_initial_seek_ms(zms_media_source *src, uint64_t ms)
+{
+    if (src) {
+        src->vod_initial_seek_ms = ms;
+    }
 }
 
 /*

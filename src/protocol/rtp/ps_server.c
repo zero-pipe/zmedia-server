@@ -6,7 +6,6 @@
 #include "zms/util/dns_cache.h"
 #include "protocol/rtp/ps_server_internal.h"
 #include "zms/ops/api/webhook/webhook_client.h"
-#include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "zms/core/event.h"
 #include "zms/media/wire/rtcp.h"
 #include "zms/media/wire/rtp_packet.h"
@@ -49,6 +48,15 @@ typedef struct zms_rtp_ps_server_reg_entry {
  * slot 的 user 指针、不查表，故不增加逐包开销。
  */
 static zms_rtp_ps_server_reg_entry *g_rtp_ps_registry;
+/* 宿主注入的 PS 源就绪回调（云存储录制器挂接点） */
+static zms_rtp_ps_source_started_fn g_ps_source_started_cb;
+static void *g_ps_source_started_user;
+
+void zms_rtp_ps_server_set_source_started_cb(zms_rtp_ps_source_started_fn fn, void *user)
+{
+    g_ps_source_started_cb = fn;
+    g_ps_source_started_user = user;
+}
 static unsigned g_rtp_ps_session_no;
 static zb_mutex *g_rtp_ps_reg_mu;
 
@@ -251,12 +259,12 @@ static void rtp_ps_slot_commit_publish(zms_rtp_ps_server_slot *slot)
 {
     zms_media_event_publish(slot->source, ZMS_ORIGIN_RTP_PS_PUSH);
     zms_media_source_set_publisher(slot->source, slot, NULL);
-    if (slot->source->enable_mp4) {
-        (void)zms_mp4_recorder_start(slot->source, slot->poller);
+    if (g_ps_source_started_cb) {
+        g_ps_source_started_cb(slot->source, g_ps_source_started_user);
     }
     slot->publish_started = 1;
-    zn_info("[rtp-ps] publish ready app=%s stream=%s port=%u tcp_mode=%d enable_mp4=%d", slot->app,
-             slot->stream, (unsigned)slot->port, slot->tcp_mode, slot->source->enable_mp4);
+    zn_info("[rtp-ps] publish ready app=%s stream=%s port=%u tcp_mode=%d", slot->app, slot->stream,
+             (unsigned)slot->port, slot->tcp_mode);
 }
 
 static void rtp_ps_slot_finish_publish(zms_rtp_ps_server_slot *slot)
@@ -276,8 +284,7 @@ static void rtp_ps_slot_finish_publish(zms_rtp_ps_server_slot *slot)
         zn_info("[rtp-ps] republish after source reset app=%s stream=%s port=%u", slot->app,
                 slot->stream, (unsigned)slot->port);
     }
-    /* 信令协商槽位默认录制；外部直推按开槽时验签结论决定。 */
-    slot->source->enable_mp4 = slot->signaling_authorized ? 1 : slot->auth_enable_mp4;
+    /* 信令协商槽位与外部直推都走通用发布路径；录制由宿主业务另行挂接。 */
     rtp_ps_slot_commit_publish(slot);
 }
 
@@ -1442,7 +1449,6 @@ zn_err_t zms_rtp_ps_server_open(const zms_rtp_ps_server_open_opts *opts,
     slot->ssrc_filter = local.ssrc;
     slot->enable_ssrc_filter = local.enable_ssrc_filter;
     slot->signaling_authorized = local.signaling_authorized ? 1 : 0;
-    slot->auth_enable_mp4 = auth_dec.enable_mp4;
 
     if (rtp_ps_slot_create_media(slot, app, stream) != ZN_OK) {
         free(slot);

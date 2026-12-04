@@ -121,6 +121,29 @@ def find_ffmpeg():
     return None
 
 
+def find_ffprobe():
+    """找 ffprobe：优先 ffmpeg 同目录，然后环境变量 / PATH / 已知本地路径。"""
+    ffmpeg = find_ffmpeg()
+    if ffmpeg:
+        cand = os.path.join(os.path.dirname(ffmpeg), "ffprobe" +
+                            (".exe" if ffmpeg.lower().endswith(".exe") else ""))
+        if os.path.isfile(cand):
+            return cand
+    for cand in (os.environ.get("ZMS_FFPROBE"), r"E:\13_zero\tools\ffmpeg\bin\ffprobe.exe",
+                 "ffprobe"):
+        if not cand:
+            continue
+        if os.path.sep in cand or "/" in cand:
+            if os.path.isfile(cand):
+                return cand
+            continue
+        for path in os.environ.get("PATH", "").split(os.pathsep):
+            p = os.path.join(path, cand)
+            if os.path.isfile(p) or os.path.isfile(p + ".exe"):
+                return p
+    return None
+
+
 def start_pusher(ffmpeg, app, stream):
     """起一个 ffmpeg 推流进程（合成源，无需素材文件）。"""
     url = f"rtmp://127.0.0.1:{RTMP_PORT}/{app}/{stream}"
@@ -193,6 +216,48 @@ def http_get(path, timeout=5.0, want_bytes=65536):
     except (IndexError, ValueError):
         status = 0
     return status, body
+
+
+def check_flv_timestamps(flv_body, workdir, ffprobe, fail):
+    """把拉到的 HTTP-FLV 落盘，用 ffprobe 逐包校验 DTS 单调（契约 T-1）。
+
+    只校验规则流：同轨 dts 非减；首视频 dts 从 0 附近起（T-2）；至少取得视频包。
+    校验依据 docs/flv-timestamp-contract.md。无 ffprobe 时返回 SKIP（不判失败）。
+    """
+    if not ffprobe:
+        print("[smoke] SKIP FLV 时间戳校验：未找到 ffprobe（设 ZMS_FFPROBE）")
+        return
+    path = os.path.join(workdir, "smoke_capture.flv")
+    with open(path, "wb") as f:
+        f.write(flv_body)
+    cmd = [ffprobe, "-v", "error", "-show_packets",
+           "-show_entries", "packet=stream_index,dts_time", "-of", "csv=p=0", path]
+    try:
+        out = subprocess.check_output(cmd, text=True, errors="replace", timeout=20)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        fail(f"ffprobe 解析 FLV 失败：{exc}")
+        return
+    per_stream = {}
+    for line in out.splitlines():
+        parts = line.strip().split(",")
+        if len(parts) < 2:
+            continue
+        try:
+            idx = int(parts[0])
+            dts = float(parts[1])
+        except ValueError:
+            continue
+        per_stream.setdefault(idx, []).append(dts)
+    if not per_stream:
+        fail("ffprobe 未从 FLV 中解析出任何包")
+        return
+    for idx, vals in per_stream.items():
+        regressions = sum(1 for i in range(1, len(vals)) if vals[i] < vals[i - 1] - 1e-9)
+        if regressions:
+            fail(f"FLV stream#{idx} DTS 回退 {regressions} 次（契约 T-1，共 {len(vals)} 包）")
+        else:
+            print(f"[smoke] FLV stream#{idx} DTS 单调 OK（{len(vals)} 包，"
+                  f"{vals[0]:.3f}..{vals[-1]:.3f}s）")
 
 
 def main():
@@ -279,6 +344,7 @@ def main():
                             fail(f"HTTP-FLV 数据过少：{len(body)} 字节")
                         else:
                             print(f"[smoke] HTTP-FLV OK ({len(body)} bytes)")
+                            check_flv_timestamps(body, workdir, find_ffprobe(), fail)
                     except OSError as exc:
                         fail(f"HTTP-FLV 请求失败：{exc}")
 

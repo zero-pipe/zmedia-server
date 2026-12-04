@@ -64,6 +64,10 @@ struct zms_vod_flv_muxer {
     uint8_t held_type;
     uint32_t held_ts;
     int held_valid;
+    /* 时间窗截止点（源媒体毫秒，与 seek 同域）；has_end 为 1 时生效。 */
+    uint32_t end_ms;
+    int has_end;
+    int end_hit;
 };
 
 static zn_err_t vod_attach_play(zms_vod_flv_muxer *m)
@@ -155,6 +159,10 @@ static int vod_pull_media(zms_vod_flv_muxer *m, uint8_t *body, size_t body_cap, 
     if (m->pending.pending_emit < m->pending.pending_cnt) {
         int i = m->pending.pending_emit++;
 
+        if (m->has_end && m->pending.pending_tag_dts_ms[i] >= m->end_ms) {
+            m->end_hit = 1;
+            return 0;
+        }
         *type_id = m->pending.pending_type[i];
         *out_ts =
             vod_out_tag_dts_ms(m, m->pending.pending_type[i], m->pending.pending_tag_dts_ms[i]);
@@ -188,6 +196,10 @@ static int vod_pull_media(zms_vod_flv_muxer *m, uint8_t *body, size_t body_cap, 
             return -1;
         }
         pkt_ts = tag.tag_dts_ms;
+        if (m->has_end && pkt_ts >= m->end_ms) {
+            m->end_hit = 1;
+            return 0;
+        }
         if (tag.msg_type == ZMS_RTMP_MSG_AUDIO &&
             zms_flv_mux_try_split_aac_tag(&m->pending, tag.body, tag.len, pkt_ts)) {
             m->pending.pending_emit = 0;
@@ -421,6 +433,20 @@ void zms_vod_flv_muxer_set_catchup(zms_vod_flv_muxer *m, int catchup)
     if (m) {
         m->vod_catchup = catchup > 0 ? catchup : 0;
     }
+}
+
+void zms_vod_flv_muxer_set_end_ms(zms_vod_flv_muxer *m, uint64_t end_ms)
+{
+    if (!m)
+        return;
+    m->has_end = end_ms > 0 ? 1 : 0;
+    m->end_ms = end_ms > UINT32_MAX ? UINT32_MAX : (uint32_t)end_ms;
+    m->end_hit = 0;
+}
+
+int zms_vod_flv_muxer_end_reached(const zms_vod_flv_muxer *m)
+{
+    return m && m->has_end && m->end_hit ? 1 : 0;
 }
 
 int zms_vod_flv_muxer_video_armed(const zms_vod_flv_muxer *m)

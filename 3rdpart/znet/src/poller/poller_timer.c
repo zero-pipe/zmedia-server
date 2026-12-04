@@ -1,4 +1,5 @@
 #include "poller_internal.h"
+#include "poller_watchdog_internal.h"
 #include "zn/poller/poller.h"
 #include "zn/platform.h"
 #include "zn/zn_errno.h"
@@ -259,7 +260,15 @@ static int64_t flush_expired_timers(zn_poller *p, uint64_t now_ms)
     /* 阶段二（锁外）：执行回调。回调可能取业务锁（如 HLS 的 rec->mu）、也可能
      * 再次注册/取消定时器；放在 timer_mtx 之外是避免跨线程 ABBA 死锁的关键。 */
     for (i = 0; i < n; ++i) {
-        next_ms[i] = due[i]->cb ? due[i]->cb(due[i]->user) : 0;
+        /* 已取消的定时器不得再回调：cancel 可能发生在本轮摘链之后（同一线程里由
+         * 另一个回调触发），此时对象已被调用方判定"不会再触发"并释放了 user 数据，
+         * 继续回调就是对已释放内存的访问（表现为 ntdll 里 c0000005 / feeefeee）。
+         * 此检查与 zstorage vendored 版本一致，Goal 4 看门狗改造时曾丢失，已恢复。 */
+        if (due[i]->cancelled) {
+            next_ms[i] = 0;
+            continue;
+        }
+        next_ms[i] = zn_poller_invoke_timer(p, due[i]->cb, due[i]->user);
     }
 
     /* 阶段三（持锁）：按回调结果重挂或释放；期间被取消的直接释放。 */

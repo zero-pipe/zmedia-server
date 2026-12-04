@@ -69,6 +69,10 @@ ZMS_API void zms_vod_flv_muxer_skip_bootstrap(zms_vod_flv_muxer *m);
 ZMS_API void zms_vod_flv_muxer_bind_play_clock(zms_vod_flv_muxer *m, struct zms_egress_clock *clk);
 /** 设置追赶突发帧数（<=0 视为 0，即不追赶）。 */
 ZMS_API void zms_vod_flv_muxer_set_catchup(zms_vod_flv_muxer *m, int catchup);
+/** 设置回放截止点（源媒体毫秒；0=不限）。到达后 next 返回 0 且 end_reached 置位。 */
+ZMS_API void zms_vod_flv_muxer_set_end_ms(zms_vod_flv_muxer *m, uint64_t end_ms);
+/** 是否已到达截止点（end_ms>0 且已越过）。 */
+ZMS_API int zms_vod_flv_muxer_end_reached(const zms_vod_flv_muxer *m);
 /** 查询视频是否已 armed（已发出可解码的视频起始点）。 */
 ZMS_API int zms_vod_flv_muxer_video_armed(const zms_vod_flv_muxer *m);
 /** 查询当前 catchup 突发剩余帧数（0 表示已处于常规节奏）。 */

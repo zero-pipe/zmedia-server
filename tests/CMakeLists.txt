@@ -18,11 +18,13 @@ zms_add_test(test_zbase)
 zms_add_test(test_zbase_os)
 zms_add_test(test_znet_tcp_shutdown)
 zms_add_test(test_znet_tcp_timeout)
-zms_add_test(test_mp4_retention)
 zms_add_test(test_byte_buf)
 zms_add_test(test_poller_timer)
+zms_add_test(test_poller_watchdog)
 zms_add_test(test_auth_token)
 zms_add_test(test_http_parser)
+zms_add_test(test_http_message_framer)
+zms_add_test(test_rtsp_client_watchdog)
 zms_add_test(test_sink_pull)
 zms_add_test(test_proto_msg)
 zms_add_test(test_proto_xml)
@@ -30,8 +32,8 @@ zms_add_test(test_amf_args)
 zms_add_test(test_gop_trim)
 zms_add_test(test_gop_clear_race)
 zms_add_test(test_dns_cache)
-zms_add_test(test_mp4_recorder_async)
 zms_add_test(test_core_smoke)
+zms_add_test(test_sdk_embed)
 zms_add_test(test_zm_core)
 zms_add_test(test_bridge)
 zms_add_test(test_vod_file_demux)
@@ -41,6 +43,7 @@ zms_add_test(test_rtp_port)
 zms_add_test(test_rtmp_handshake)
 zms_add_test(test_zm_flv)
 zms_add_test(test_zm_flv_file)
+zms_add_test(test_flv_live_timestamps)
 target_compile_definitions(test_zm_flv_file PRIVATE
     ZMS_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
 zms_add_test(test_zm_rtp)
@@ -110,4 +113,21 @@ if(ZN_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
     set_tests_properties(smoke_e2e PROPERTIES
         LABELS "integration"
         TIMEOUT 120)
+
+    # HTTP-FLV/WS-FLV 并发 churn 压测：连接/断开/重连风暴，抓崩溃与泄漏
+    # （docs/concurrency-contract.md 门禁 #3）。无 ffmpeg/服务二进制时 SKIP。
+    add_test(NAME flv_ws_soak
+             COMMAND ${Python3_EXECUTABLE}
+                     ${PROJECT_SOURCE_DIR}/tests/flv_ws_soak.py)
+    set_tests_properties(flv_ws_soak PROPERTIES
+        LABELS "integration"
+        TIMEOUT 300)
+
+    # Goal 4 异常场景：慢消费者 / RST 弱网 / 源重启大抖动
+    add_test(NAME flv_exception_soak
+             COMMAND ${Python3_EXECUTABLE}
+                     ${PROJECT_SOURCE_DIR}/tests/flv_exception_soak.py)
+    set_tests_properties(flv_exception_soak PROPERTIES
+        LABELS "integration"
+        TIMEOUT 300)
 endif()

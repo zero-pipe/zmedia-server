@@ -172,7 +172,6 @@ zn_err_t zms_demo_server_runtime_init(zms_demo_server_runtime *rt,
     zms_device_core_init();
     zms_device_event_init();
     zms_device_ptz_init();
-    zms_device_core_set_record_root(rt->cfg.record.root);
 
     if (demo_setup_logging(&rt->cfg, args ? args->log_file_override : NULL) != ZN_OK) {
         return ZN_ERR_IO;

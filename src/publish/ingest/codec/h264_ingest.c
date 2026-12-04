@@ -286,6 +286,10 @@ zn_err_t zms_live_ingest_input_h264_annexb(zms_live_ingest *ch, const uint8_t *a
             norm_pts = norm_dts;
         }
     }
+    /* T-6：|CTS|>500ms 视为异常，归零，防解码器 PTS 跳变（对齐 ZLM Stamp 层 CTS 上限）。 */
+    if (norm_pts > norm_dts && norm_pts - norm_dts > 500u) {
+        norm_pts = norm_dts;
+    }
     frame.dts_ms = norm_dts;
     frame.pts_ms = norm_pts;
     frame.codec = ZMS_CODEC_H264;

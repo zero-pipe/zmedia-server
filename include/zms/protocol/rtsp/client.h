@@ -44,6 +44,18 @@ typedef struct zms_rtsp_client_opts {
     /** -1=无限重试 */
     int retry_count;
     int reconnect_delay_ms;
+    /**
+     * RTP 接收空闲看门狗：连续该毫秒数收不到任何 RTP 即判定拉流停滞，
+     * 触发 on_error 并重连（对齐 ZLMediaKit 的 media_timeout_ms）。
+     * 0 = 默认 5000；<0 = 关闭。
+     */
+    int media_timeout_ms;
+    /**
+     * 保活间隔：RTP 正常流动时，每隔该毫秒数交替发送一次 RTCP RR 与 RTSP
+     * 信令保活（GET_PARAMETER，服务器不支持时用 OPTIONS），对齐 ZLMediaKit
+     * 的 beat_interval_ms。0 = 默认 5000；<0 = 关闭。
+     */
+    int keepalive_interval_ms;
     zms_rtsp_client_on_ready_cb on_ready;
     zms_rtsp_client_on_track_cb on_track;
     zms_rtsp_client_on_frame_cb on_frame;

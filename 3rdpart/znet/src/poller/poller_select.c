@@ -1,4 +1,5 @@
 #include "poller_internal.h"
+#include "poller_watchdog_internal.h"
 #include "zn/poller/poller.h"
 #include "zn/zn_errno.h"
 #include <stdlib.h>
@@ -356,7 +357,7 @@ int zn_poller_poll(zn_poller *p, int timeout_ms)
     int cap = fired < (int)(sizeof(ready) / sizeof(ready[0]))
               ? fired : (int)(sizeof(ready) / sizeof(ready[0]));
     for (int i = 0; i < cap; ++i)
-        ready[i].cb(ready[i].fd, ready[i].out, ready[i].user);
+        zn_poller_invoke_cb(p, ready[i].fd, ready[i].out, ready[i].cb, ready[i].user);
 
     return fired;
 }

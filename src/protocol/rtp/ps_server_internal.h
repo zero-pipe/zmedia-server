@@ -72,10 +72,8 @@ struct zms_rtp_ps_server_slot {
     char rtcp_peer_ip[64]; /**< 对端 RTCP 来源；收到过就优先回到这里 */
     uint16_t rtcp_peer_port;
     int publish_started;
-    /** 信令层已授权（GB28181 协商）：开槽时跳过 token 验签，录制默认开启。 */
+    /** 信令层已授权（GB28181 协商）：开槽时跳过 token 验签。 */
     int signaling_authorized;
-    /** 外部直推开槽验签时得到的录制开关。 */
-    int auth_enable_mp4;
     unsigned recv_pkts;
     unsigned raw_udp_pkts;
 

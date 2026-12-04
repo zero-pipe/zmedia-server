@@ -21,8 +21,10 @@
 #include "zms/protocol/rtsp/rtsp.h"
 #include "zn/util/timer.h"
 #include "zn/util/log.h"
+#include "zn/platform.h"
 #include "zms/core/module_registry.h"
 #include "zms/media/wire/rtp_packet.h"
+#include "zms/media/wire/rtcp.h"
 #include "zms/util/dns_cache.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -186,6 +188,8 @@ static void client_io_close(zms_rtsp_client *c)
     }
 }
 
+static void client_cancel_watch(zms_rtsp_client *c);
+
 static void client_cancel_retry(zms_rtsp_client *c)
 {
     if (c && c->retry_timer) {
@@ -211,6 +215,7 @@ static void client_reset_state(zms_rtsp_client *c)
      * 与凭据的“本次会话”部分（digest 缓存也清，下次 401 重新挑战）、关掉
      * splitter 的 RTP 分流、复位 RTP receiver 的乱序状态。重连与首次 play 都
      * 复用这段，保证两者起点一致。 */
+    client_cancel_watch(c);
     rtsp_client_udp_teardown(c);
     c->state = ST_IDLE;
     c->cseq = 1;
@@ -220,6 +225,9 @@ static void client_reset_state(zms_rtsp_client *c)
     c->teardown_sent = 0;
     c->auto_udp_tried = 0;
     c->auth_retry_done = 0;
+    c->get_parameter_ok = 0;
+    c->beat_rtcp = 0;
+    memset(c->track_ssrc, 0, sizeof(c->track_ssrc));
     c->digest_realm[0] = '\0';
     c->digest_nonce[0] = '\0';
     memset(&c->session, 0, sizeof(c->session));
@@ -256,6 +264,7 @@ void rtsp_client_fail(zms_rtsp_client *c, zn_err_t err)
     zn_warn("RTSP client fail state=%s err=%d url=%s", state_name(c->state), (int)err,
              c->url.full);
     c->state = ST_ERROR;
+    client_cancel_watch(c);
     if (c->opts.on_error) {
         c->opts.on_error(err, c->opts.user);
     }
@@ -365,6 +374,145 @@ static zn_err_t client_send(zms_rtsp_client *c, zms_rtsp_method method, const ch
         return err;
     }
     return client_send_raw(c, buf, n);
+}
+
+/* ── 拉流活性看门狗与保活（对齐 ZLMediaKit RtspPlayer） ──────────────────── */
+
+/* 记录一次 RTP 到达：刷新看门狗并学习远端 SSRC。RTCP 不参与（由调用方过滤）。 */
+void rtsp_client_note_rtp(zms_rtsp_client *c, int track_index, const uint8_t *data, size_t len)
+{
+    zms_rtp_packet pkt;
+
+    if (!c || c->stopping || !data || len < ZMS_RTP_HDR_SIZE) {
+        return;
+    }
+    c->last_rtp_ms = zn_monotonic_ms();
+    if (track_index >= 0 && track_index < ZMS_SDP_TRACK_MAX &&
+        zms_rtp_parse(data, len, &pkt) == ZN_OK && pkt.hdr.ssrc) {
+        c->track_ssrc[track_index] = pkt.hdr.ssrc;
+    }
+}
+
+/* 发一轮 RTCP RR（每轨一条）：TCP 走 interleaved RTCP 通道，UDP 走 RTCP socket。
+ * 报表字段置 0 仅作保活；sender SSRC 用远端 SSRC+1，与 ZLMediaKit 一致。 */
+static void client_send_rtcp_rr(zms_rtsp_client *c)
+{
+    unsigned i;
+
+    if (!c || !client_io_is_connected(c)) {
+        return;
+    }
+    for (i = 0; i < c->session.track_count && i < ZMS_SDP_TRACK_MAX; ++i) {
+        uint8_t rr[32];
+        size_t n;
+
+        if (!c->track_ssrc[i]) {
+            continue;
+        }
+        n = zms_rtcp_build_rr_ex(rr, sizeof(rr), c->track_ssrc[i] + 1u, c->track_ssrc[i], 0, 0, 0,
+                                 0, 0, 0);
+        if (n == 0) {
+            continue;
+        }
+        if (c->rtp_mode == ZMS_RTSP_RTP_TCP) {
+            uint8_t frame[ZMS_RTSP_INTERLEAVED_HDR + sizeof(rr)];
+            size_t fl = zms_rtsp_interleaved_write(frame, sizeof(frame),
+                                                   c->session.tracks[i].interleaved_rtcp, rr, n);
+
+            if (fl > 0) {
+                (void)client_send_raw(c, (const char *)frame, fl);
+            }
+        } else if (i < ZMS_RTSP_CLIENT_UDP_MAX && c->udp[i].rtcp) {
+            (void)zn_udp_client_send(c->udp[i].rtcp, rr, n);
+        }
+    }
+}
+
+/* 保活：RTCP RR 与信令交替。服务器 OPTIONS 声明了 GET_PARAMETER 就用它，
+ * 否则用 OPTIONS——与 ZLMediaKit RtspPlayer::sendKeepAlive 的策略一致。 */
+static void client_send_keepalive(zms_rtsp_client *c)
+{
+    if (!c || !client_io_is_connected(c)) {
+        return;
+    }
+    if (c->beat_rtcp) {
+        client_send_rtcp_rr(c);
+    } else if (c->get_parameter_ok) {
+        const char *url = c->content_base[0] ? c->content_base : c->url.full;
+
+        zn_debug("RTSP client -> GET_PARAMETER (keepalive) %s", url);
+        (void)client_send(c, ZMS_RTSP_GET_PARAMETER, url, NULL, NULL, 0);
+    } else {
+        zn_debug("RTSP client -> OPTIONS (keepalive) %s", c->url.full);
+        (void)client_send(c, ZMS_RTSP_OPTIONS, c->url.full, NULL, NULL, 0);
+    }
+    c->beat_rtcp = !c->beat_rtcp;
+}
+
+static void client_watchdog_tick(void *user)
+{
+    zms_rtsp_client *c = (zms_rtsp_client *)user;
+    uint64_t now;
+
+    if (!c || c->stopping || c->state != ST_PLAYING) {
+        return;
+    }
+    now = zn_monotonic_ms();
+    /* 上游静默（设备卡流 / 中间媒体服务器 linger / egress 停发）：收不到任何
+     * RTP 超过阈值就主动失败重连，而不是让录制端干等、由 gap-seal 兜底。 */
+    if (c->media_timeout_ms > 0 && now > c->last_rtp_ms &&
+        now - c->last_rtp_ms >= (uint64_t)c->media_timeout_ms) {
+        zn_warn("RTSP client media timeout %llums (no RTP) url=%s",
+                (unsigned long long)(now - c->last_rtp_ms), c->url.full);
+        rtsp_client_fail(c, ZN_ERR_TIMEOUT);
+        return;
+    }
+    if (c->keepalive_interval_ms > 0 && now > c->last_keepalive_ms &&
+        now - c->last_keepalive_ms >= (uint64_t)c->keepalive_interval_ms) {
+        c->last_keepalive_ms = now;
+        client_send_keepalive(c);
+    }
+}
+
+static void client_start_watch(zms_rtsp_client *c)
+{
+    uint64_t tick = 1000;
+
+    if (!c || c->watch_timer) {
+        return;
+    }
+    c->last_rtp_ms = zn_monotonic_ms();
+    c->last_keepalive_ms = c->last_rtp_ms;
+    c->beat_rtcp = 0;
+    if (c->media_timeout_ms <= 0 && c->keepalive_interval_ms <= 0) {
+        return;
+    }
+    /* 巡检周期取两个阈值的较小一半，保证超时判定误差不超过 2 倍回调周期。 */
+    if (c->media_timeout_ms > 0 && (uint64_t)c->media_timeout_ms / 2u < tick) {
+        tick = (uint64_t)c->media_timeout_ms / 2u;
+    }
+    if (c->keepalive_interval_ms > 0 && (uint64_t)c->keepalive_interval_ms / 2u < tick) {
+        tick = (uint64_t)c->keepalive_interval_ms / 2u;
+    }
+    if (tick < 200) {
+        tick = 200;
+    }
+    c->watch_timer = zn_timer_start(c->opts.poller, tick, 1, client_watchdog_tick, c);
+    if (!c->watch_timer) {
+        zn_warn("RTSP client watchdog start failed url=%s", c->url.full);
+    }
+}
+
+static void client_cancel_watch(zms_rtsp_client *c)
+{
+    zn_timer *t;
+
+    if (!c || !c->watch_timer) {
+        return;
+    }
+    t = c->watch_timer;
+    c->watch_timer = NULL;
+    zn_timer_stop(t);
 }
 
 static const char *setup_url(zms_rtsp_client *c, const zms_media_track *track)
@@ -547,6 +695,7 @@ static void on_rtp_payload(uint8_t channel, const uint8_t *data, size_t len, voi
     if (track_index < 0) {
         return;
     }
+    rtsp_client_note_rtp(c, track_index, data, len);
     zms_rtp_receiver_input(c->receiver, track_index, data, len);
 }
 
@@ -651,10 +800,17 @@ static void handle_response(zms_rtsp_client *c, const zms_rtsp_message *msg)
     }
 
     switch (c->state) {
-    case ST_OPTIONS:
+    case ST_OPTIONS: {
+        /* 记录服务器是否支持 GET_PARAMETER，决定后续保活用它还是用 OPTIONS。 */
+        const char *pub = zms_rtsp_message_get(msg, "Public");
+
+        if (pub && strstr(pub, "GET_PARAMETER")) {
+            c->get_parameter_ok = 1;
+        }
         /* OPTIONS 只是探测支持的方法，无论结果如何都继续 DESCRIBE。 */
         send_describe(c);
         break;
+    }
     case ST_DESCRIBE:
         if (zms_rtsp_message_body(msg) && zms_rtsp_message_body_len(msg) > 0) {
             if (zms_sdp_parse(zms_rtsp_message_body(msg), zms_rtsp_message_body_len(msg), &c->session) != ZN_OK) {
@@ -706,6 +862,9 @@ static void handle_response(zms_rtsp_client *c, const zms_rtsp_message *msg)
         } else {
             rtsp_client_udp_on_play(c);
         }
+        /* 起活跃性看门狗 + 保活定时器，必须在 on_ready 之前：上层可能在
+         * 回调里立刻停止客户端，届时 stop 会把它取消掉。 */
+        client_start_watch(c);
         zn_debug("RTSP client PLAYING: tracks=%u url=%s", c->session.track_count, c->url.full);
         if (c->opts.on_ready) {
             c->opts.on_ready(c->opts.user);
@@ -820,6 +979,19 @@ zms_rtsp_client *zms_rtsp_client_create(const zms_rtsp_client_opts *opts)
         c->retry_count = -1;
     }
     c->reconnect_delay_ms = opts->reconnect_delay_ms > 0 ? opts->reconnect_delay_ms : 2000;
+    /* 0=用 ZLM 同款默认（5s），<0=关闭。 */
+    c->media_timeout_ms = opts->media_timeout_ms;
+    if (c->media_timeout_ms == 0) {
+        c->media_timeout_ms = 5000;
+    } else if (c->media_timeout_ms < 0) {
+        c->media_timeout_ms = 0;
+    }
+    c->keepalive_interval_ms = opts->keepalive_interval_ms;
+    if (c->keepalive_interval_ms == 0) {
+        c->keepalive_interval_ms = 5000;
+    } else if (c->keepalive_interval_ms < 0) {
+        c->keepalive_interval_ms = 0;
+    }
 
     if (parse_rtsp_url(opts->url, &c->url) != ZN_OK) {
         free(c);
@@ -885,6 +1057,7 @@ void zms_rtsp_client_destroy(zms_rtsp_client *c)
     }
     client_cancel_retry(c);
     client_cancel_close(c);
+    client_cancel_watch(c);
     zms_rtsp_client_stop(c);
     zn_tcp_client_destroy(c->tcp);
 #if ZMS_HAVE_PULL_TLS
@@ -917,6 +1090,7 @@ void zms_rtsp_client_stop(zms_rtsp_client *c)
     }
     c->stopping = 1;
     client_cancel_retry(c);
+    client_cancel_watch(c);
     /* 尽量优雅地发 TEARDOWN，让服务器释放会话；前提是连接仍在且尚未发过。
      * teardown_sent 防重复。 */
     if (c->session_id[0] && client_io_is_connected(c) && !c->teardown_sent) {

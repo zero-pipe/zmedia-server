@@ -10,7 +10,6 @@
 #include "publish/rtmp/zm_ingest.h"
 #include "zms/core/auth.h"
 #include "zms/play/dispatch.h"
-#include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "zms/core/event.h"
 #include "zn/poller/poller.h"
 #include "zn/platform.h"
@@ -53,13 +52,9 @@ static int rtmp_publish_commit(zms_rtmp_session *s)
     }
     zms_media_event_publish(s->source, ZMS_ORIGIN_RTMP_PUSH);
     zms_media_source_set_publisher(s->source, s, zms_rtmp_session_publisher_kick);
-    if (s->source->enable_mp4) {
-        zn_poller *pol = s->tcp ? zn_tcp_session_poller(s->tcp) : NULL;
-        (void)zms_mp4_recorder_start(s->source, pol);
-    }
 
-    zn_info("RTMP #%u publish start: app=%s client_stream=%s stream_id=%s enable_mp4=%d",
-             s->session_no, s->app, s->stream, s->source->stream, s->source->enable_mp4);
+    zn_info("RTMP #%u publish start: app=%s client_stream=%s stream_id=%s", s->session_no,
+             s->app, s->stream, s->source->stream);
     return 0;
 }
 
@@ -123,7 +118,6 @@ int rtmp_srv_onpublish(void *param, double transaction, const char *app_name,
         rtmp_publish_abort(s);
         return -1;
     }
-    s->source->enable_mp4 = dec.enable_mp4;
 
     if (rtmp_publish_commit(s) != 0) {
         return -1;

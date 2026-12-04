@@ -7,7 +7,6 @@
 #include "demo_server_runtime.h"
 #include "zms/device/gb28181/gb28181.h"
 #include "zms/device/gb28181/gb28181_platform.h"
-#include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "zms/session/http/http_server.h"
 #include "zms/session/rtmp/rtmp_server.h"
 #include "zn/util/log.h"
@@ -43,7 +42,6 @@ static zms_gb28181_opts gb_opts_from_cfg(const zms_config *cfg)
     o.register_expires = cfg->gb28181.register_expires;
     o.keepalive_interval = cfg->gb28181.keepalive_interval;
     o.channels = cfg->gb28181.channels;
-    o.record_root = cfg->gb28181.record_root;
     return o;
 }
 
@@ -63,7 +61,6 @@ int main(int argc, char **argv)
     if (zms_demo_server_runtime_init(&rt, &args) != ZN_OK) {
         return 1;
     }
-    zms_mp4_recorder_configure(&rt.cfg.record);
 
     {
         zms_http_server_opts hopts;

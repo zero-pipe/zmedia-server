@@ -77,6 +77,44 @@ static uint64_t on_self_cancel(void *user)
     return 0;
 }
 
+static volatile int g_batch_b_fired;
+static zn_poller_timer *g_batch_b;
+static void *g_batch_user;
+static volatile int g_blocking;
+
+/* 阻塞型回调：让 poller 线程停在回调里，期间主线程注册 A/B，保证二者同批到期。 */
+static uint64_t on_blocker(void *user)
+{
+    (void)user;
+    g_blocking = 1;
+    zb_sleep_ms(100);
+    g_blocking = 0;
+    return 0;
+}
+
+/* 同一 flush 批次：A 回调内取消 B 并释放 B 的 user 数据，B 不得再被调用。
+ * 防护缺失时 B 回调会写已释放的 user 数据（UAF）。 */
+static uint64_t on_batch_a(void *user)
+{
+    (void)user;
+    if (g_batch_b) {
+        zn_poller_timer_cancel(g_batch_b);
+        g_batch_b = NULL;
+    }
+    free(g_batch_user); /* 模拟调用方在 cancel 后立即释放 user 数据 */
+    g_batch_user = NULL;
+    return 0;
+}
+
+static uint64_t on_batch_b(void *user)
+{
+    int *bad = (int *)user;
+    ++g_batch_b_fired;
+    if (bad)
+        bad[0] = 1; /* 若走到这里且 A 已 free，则是 UAF（ASan/PageHeap 可抓） */
+    return 0;
+}
+
 /* 回调取业务锁；修复前回调在 timer_mtx 内执行，跨线程 cancel 会构成 ABBA 死锁。 */
 static uint64_t on_lock_fire(void *user)
 {
@@ -149,6 +187,33 @@ int main(void)
         /* 定时器 cancel 是异步的：回调可能仍在 poller 线程上取这把锁，
          * 因此不能在 poller 线程结束前销毁（否则锁到已释放的互斥量）。
          * 留到 poller join 之后再销毁。 */
+    }
+
+    /* 5) 同批次 cancel 防护：让 poller 停在阻塞回调里，期间注册 A(2ms)/B(3ms)，
+     *    使二者在同一次 flush 里一同到期；A 取消 B 并释放其 user 数据，B 不得执行。 */
+    {
+        zn_poller_timer *tb;
+        int *bu;
+
+        tb = zn_poller_do_delay(p, 5, on_blocker, NULL);
+        CHECK(tb != NULL);
+        for (i = 0; i < 500 && !g_blocking; ++i) {
+            zb_sleep_ms(1);
+        }
+        CHECK(g_blocking != 0);
+
+        bu = (int *)malloc(sizeof(int));
+        CHECK(bu != NULL);
+        *bu = 0;
+        g_batch_user = bu;
+        g_batch_b = zn_poller_do_delay(p, 3, on_batch_b, bu);
+        CHECK(g_batch_b != NULL);
+        tb = zn_poller_do_delay(p, 2, on_batch_a, NULL);
+        CHECK(tb != NULL);
+
+        /* 等阻塞回调返回、两定时器同批到期执行完。 */
+        zb_sleep_ms(250);
+        CHECK(g_batch_b_fired == 0);
     }
 
     /* 让已调度的短定时器有机会到期。 */

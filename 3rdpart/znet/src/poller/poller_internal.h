@@ -40,6 +40,10 @@ typedef struct zn_poller_load_state {
     uint64_t run_ms;
     uint64_t sleep_ms;
     int sleeping;
+    /** watchdog：单次回调最大耗时 / 超过阈值的次数 / 上次告警时间（均受 mtx 保护） */
+    uint64_t max_cb_ms;
+    uint64_t slow_cb_count;
+    uint64_t last_warn_ms;
 } zn_poller_load_state;
 
 struct zn_buf_pool;
