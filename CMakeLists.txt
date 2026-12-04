@@ -37,30 +37,13 @@ if (ZN_BUILD_TESTS OR ZMS_BUILD_TESTS)
     enable_testing()
 endif ()
 
-set(_ZMS_ZNET "${CMAKE_CURRENT_SOURCE_DIR}/libs/znet/CMakeLists.txt")
-set(_ZMS_KIT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/libs/zmedia")
-if (NOT EXISTS "${_ZMS_ZNET}")
-    message(FATAL_ERROR
-        "Missing vendored source znet.\n"
-        "This repository commits its dependencies in-tree; restore that directory.")
-endif ()
-if (NOT EXISTS "${_ZMS_KIT_ROOT}/librtp/CMakeLists.txt")
-    message(FATAL_ERROR
-        "Missing vendored source zmedia.\n"
-        "This repository commits its dependencies in-tree; restore that directory.")
-endif ()
-
-if(ZN_ENABLE_OPENSSL AND NOT OPENSSL_ROOT_DIR)
-    if(WIN32 AND EXISTS "C:/Program Files/OpenSSL-Win64/include/openssl/ssl.h")
-        set(OPENSSL_ROOT_DIR "C:/Program Files/OpenSSL-Win64" CACHE PATH "OpenSSL install prefix")
-    endif()
-endif()
+# 内置三方库路径校验 + OpenSSL 探测（设置 ZMS_KIT 等变量）。
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/thirdparty.cmake)
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/libs/zbase)
 
 add_subdirectory(libs/znet)
 
-set(ZMS_KIT "${CMAKE_CURRENT_SOURCE_DIR}/libs/zmedia")
 add_subdirectory(${ZMS_KIT}/libcore)
 add_subdirectory(${ZMS_KIT}/libmpeg)
 add_subdirectory(${ZMS_KIT}/libflv)
