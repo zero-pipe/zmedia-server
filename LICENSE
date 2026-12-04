@@ -22,7 +22,7 @@ SOFTWARE.
 
 ---
 
-Third-party dependencies (vendored sources under 3rdpart/):
+Third-party dependencies (vendored as in-tree sources):
 
 - [znet](https://github.com/zero-pipe/zero-tool-kit) - MIT
 - [zmedia](https://github.com/zero-pipe/zero-media-kit) - MIT (derived from ireader/media-server)

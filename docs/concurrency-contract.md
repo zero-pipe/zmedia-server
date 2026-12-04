@@ -3,7 +3,7 @@
 > 见 `docs/stream-pipeline.md` §3「运行模型约定」。本文件把散落的约定固化为**强制条目**（C-xxx），
 > 由三层门禁共同守护：静态扫描 `tests/check_poller_safety.py`、运行期断言 `zn_poller_assert_owner`
 > （`-DZN_DEBUG_AFFINITY=ON`）、soak/churn 压测 `tests/flv_ws_soak.py`。
-> 事实来源：`3rdpart/znet` 的 poller 实现、`src/core/gop/queue.c` 顶部并发契约注释、各 session 的
+> 事实来源：`znet` 的 poller 实现、`src/core/gop/queue.c` 顶部并发契约注释、各 session 的
 > `destroy_token` 模式。改并发相关代码前先读本文件。
 
 ## 总体模型

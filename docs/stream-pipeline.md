@@ -205,7 +205,7 @@ flowchart LR
 | `vod/` | 点播域 | `io/` 文件读+seek，`play/play_lane` 播放垫片（自带通道，与直播互斥） |
 | `pull/` | 入站（客户端侧） | 代理拉流：连别人取回，走 ingest 入环 |
 | `bridge/` | 依赖适配 | ZMS ↔ zmedia（`zm_*`）边界；裸 zm C 头只应出现在这里 |
-| `media/` | 编解码适配 | codec ES 位流、容器读写、wire 编解码（薄封装 3rdpart/zmedia） |
+| `media/` | 编解码适配 | codec ES 位流、容器读写、wire 编解码（薄封装 zmedia） |
 | `message/` | 跨协议外壳 | `zms_msg` 键值报文 + XML 助手（原 `proto/`） |
 | `ops/` | 组合根 | 进程启动、配置(`ops/config/`)、HTTP API、webhook、模块注册 |
 | `device/` | 设备域 | GB28181 / ONVIF 控制面（独立域，不进 ingress/egress） |

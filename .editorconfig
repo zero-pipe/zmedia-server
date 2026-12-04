@@ -16,6 +16,9 @@ indent_size = 2
 trim_trailing_whitespace = false
 
 # 第三方子模块/厂商代码不强制本仓库风格
-[3rdpart/**]
+[zbase/**]
+[znet/**]
+[zice/**]
+[zmedia/**]
 indent_style = unset
 indent_size = unset

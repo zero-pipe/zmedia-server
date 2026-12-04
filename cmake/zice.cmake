@@ -1,9 +1,9 @@
-# zice: vendored under 3rdpart/zice (ireader/sdk subset).
+# zice: vendored under zice (ireader/sdk subset).
 
-set(_ZMS_ZICE_VENDOR "${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/zice")
+set(_ZMS_ZICE_VENDOR "${CMAKE_CURRENT_SOURCE_DIR}/zice")
 
 if(NOT ZMS_ZICE_ROOT)
-    set(ZMS_ZICE_ROOT "${_ZMS_ZICE_VENDOR}" CACHE PATH "Path to ireader zice tree (default: 3rdpart/zice)")
+    set(ZMS_ZICE_ROOT "${_ZMS_ZICE_VENDOR}" CACHE PATH "Path to ireader zice tree (default: zice)")
 endif()
 
 option(ZMS_WEBRTC_USE_ZICE "Use vendored zice for WebRTC ICE/STUN/TURN" ON)
