@@ -61,26 +61,6 @@ void zms_media_path_strip_play_suffix(char *path)
 
 #define ZMS_URL_HOST "127.0.0.1"
 
-static int fmt_srt_push(char *out, size_t cap, const zms_media_server_ports *ports, const char *app,
-                        const char *stream)
-{
-    if (!ports || !ports->srt || !app || !stream) {
-        return 0;
-    }
-    return snprintf(out, cap, "srt://%s:%u?streamid=#!::r=%s/%s,m=publish", ZMS_URL_HOST,
-                    ports->srt, app, stream);
-}
-
-static int fmt_srt_play(char *out, size_t cap, const zms_media_server_ports *ports, const char *app,
-                        const char *stream)
-{
-    if (!ports || !ports->srt || !app || !stream) {
-        return 0;
-    }
-    return snprintf(out, cap, "srt://%s:%u?streamid=#!::r=%s/%s,m=request", ZMS_URL_HOST,
-                    ports->srt, app, stream);
-}
-
 static int fmt_rtmp_push(char *out, size_t cap, const zms_media_server_ports *ports,
                          const char *app, const char *stream)
 {
@@ -195,7 +175,7 @@ static void url_rewrite_host(char *url, size_t cap, const char *vhost)
     const char *end;
     char tmp[ZMS_MEDIA_URL_MAX];
 
-    if (!url || !url[0] || !vhost || !vhost[0] || strncmp(url, "srt://", 6) == 0) {
+    if (!url || !url[0] || !vhost || !vhost[0]) {
         return;
     }
     scheme = strstr(url, "://");
@@ -272,9 +252,6 @@ void zms_media_urls_build(zms_media_urls *out, const zms_media_source *src,
         case ZMS_ORIGIN_RTSP_PUSH:
             fmt_rtsp_record(out->origin, sizeof(out->origin), ports, src->app, origin_stream);
             break;
-        case ZMS_ORIGIN_SRT_PUSH:
-            fmt_srt_push(out->origin, sizeof(out->origin), ports, src->app, origin_stream);
-            break;
         case ZMS_ORIGIN_RTMP_PUSH:
         default:
             fmt_rtmp_push(out->origin, sizeof(out->origin), ports, src->app, origin_stream);
@@ -330,22 +307,6 @@ void zms_media_urls_log_stream(const zms_media_source *src, const zms_media_serv
     if (src->publish_origin == ZMS_ORIGIN_RTSP_PUSH && u.rtsp_play[0]) {
         zn_debug("[source] url_rtsp_record %s", u.rtsp_play);
     }
-    if (src->publish_origin == ZMS_ORIGIN_SRT_PUSH && u.origin[0]) {
-        zn_debug("[source] url_srt_push %s", u.origin);
-    }
-    if (!zms_media_source_is_vod(src) && ports->srt) {
-        char play_stream[ZMS_STREAM_MAX];
-        char srt_play[ZMS_MEDIA_URL_MAX];
-
-        strncpy(play_stream, src->stream_requested[0] ? src->stream_requested : src->stream,
-                sizeof(play_stream) - 1);
-        play_stream[sizeof(play_stream) - 1] = '\0';
-        zms_media_path_strip_play_suffix(play_stream);
-        if (zms_session_capability_check_source(ZMS_PROTO_CAP_SRT_PLAY, src) == ZN_OK &&
-            fmt_srt_play(srt_play, sizeof(srt_play), ports, src->app, play_stream)) {
-            zn_debug("[source] url_srt_play %s", srt_play);
-        }
-    }
 }
 
 /* 推流建立时调用一次：debug 级别打印全部拉流地址（info 摘要见 media_event.c） */
@@ -399,18 +360,5 @@ void zms_media_urls_log_publish(const zms_media_source *src, const zms_media_ser
     }
     if (u.dash[0]) {
         zn_debug("[source] url_dash %s", u.dash);
-    }
-    if (!zms_media_source_is_vod(src) && ports->srt) {
-        char play_stream[ZMS_STREAM_MAX];
-        char srt_play[ZMS_MEDIA_URL_MAX];
-
-        strncpy(play_stream, src->stream_requested[0] ? src->stream_requested : src->stream,
-                sizeof(play_stream) - 1);
-        play_stream[sizeof(play_stream) - 1] = '\0';
-        zms_media_path_strip_play_suffix(play_stream);
-        if (zms_session_capability_check_source(ZMS_PROTO_CAP_SRT_PLAY, src) == ZN_OK &&
-            fmt_srt_play(srt_play, sizeof(srt_play), ports, src->app, play_stream)) {
-            zn_debug("[source] url_srt_play %s", srt_play);
-        }
     }
 }

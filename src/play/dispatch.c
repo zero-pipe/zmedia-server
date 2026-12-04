@@ -21,9 +21,6 @@ void zms_http_ts_register(void);
 void zms_webrtc_register(void);
 #endif
 void zms_rtp_ps_register(void);
-#if defined(ZMS_HAVE_SRT)
-void zms_srt_register(void);
-#endif
 
 void zms_session_dispatch_register(const zms_session_dispatch_ops *ops)
 {
@@ -58,9 +55,6 @@ void zms_session_dispatch_register_all(void)
     zms_webrtc_register();
 #endif
     zms_rtp_ps_register();
-#if defined(ZMS_HAVE_SRT)
-    zms_srt_register();
-#endif
 }
 
 const zms_session_dispatch_ops *zms_session_dispatch_find(const char *name)

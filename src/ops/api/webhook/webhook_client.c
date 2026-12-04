@@ -660,7 +660,6 @@ static int build_server_info(char *body, size_t cap, const zms_config *cfg,
     const char *secret;
     size_t len;
     int n;
-    int enable_srt;
     int enable_rtsp;
     int enable_rtmp;
     int enable_hls;
@@ -675,7 +674,6 @@ static int build_server_info(char *body, size_t cap, const zms_config *cfg,
     enable_rtmp = cfg->protocol.enable_rtmp ? 1 : 0;
     enable_hls = cfg->protocol.enable_hls ? 1 : 0;
     enable_webrtc = cfg->webrtc.enable ? 1 : 0;
-    enable_srt = (cfg->protocol.enable_srt && ports->srt) ? 1 : 0;
 
     n = snprintf(
         body, cap,
@@ -684,14 +682,14 @@ static int build_server_info(char *body, size_t cap, const zms_config *cfg,
         "\"httpPort\":%u,\"httpSslPort\":%u,"
         "\"rtspPort\":%u,\"rtspSslPort\":%u,"
         "\"rtmpPort\":%u,\"rtmpSslPort\":%u,"
-        "\"srtPort\":%u,\"webrtcPortMin\":%u,\"webrtcPortMax\":%u,"
+        "\"webrtcPortMin\":%u,\"webrtcPortMax\":%u,"
         "\"enableRtsp\":%s,\"enableRtmp\":%s,\"enableHls\":%s,"
-        "\"enableSrt\":%s,\"enableWebrtc\":%s",
+        "\"enableWebrtc\":%s",
         ZMS_VERSION_STRING, ip, ip, ip, ip, secret, ports->http, cfg->http.ssl_port,
-        ports->rtsp, cfg->rtsp.ssl_port, ports->rtmp, cfg->rtmp.ssl_port, ports->srt,
+        ports->rtsp, cfg->rtsp.ssl_port, ports->rtmp, cfg->rtmp.ssl_port,
         cfg->webrtc.port_min, cfg->webrtc.port_max, enable_rtsp ? "true" : "false",
         enable_rtmp ? "true" : "false", enable_hls ? "true" : "false",
-        enable_srt ? "true" : "false", enable_webrtc ? "true" : "false");
+        enable_webrtc ? "true" : "false");
     if (n < 0 || (size_t)n >= cap) {
         return -1;
     }
@@ -720,8 +718,8 @@ void zms_webhook_server_started(const zms_config *cfg, const zms_media_server_po
         free(body);
         return;
     }
-    zn_info("[hook] on_server_started -> %s (http=%u rtsp=%u rtmp=%u srt=%u)",
-            g_hook.on_server_started, ports->http, ports->rtsp, ports->rtmp, ports->srt);
+    zn_info("[hook] on_server_started -> %s (http=%u rtsp=%u rtmp=%u)",
+            g_hook.on_server_started, ports->http, ports->rtsp, ports->rtmp);
     hook_queue(g_hook.on_server_started, body, NULL, 0);
 }
 

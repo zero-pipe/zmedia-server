@@ -3,7 +3,7 @@
 
 /**
  * @file protocol.h
- * @brief RTSP / RTP / RTMP / HTTP / SRT 协议栈聚合头。
+ * @brief RTSP / RTP / RTMP / HTTP 协议栈聚合头。
  */
 #include "zms/core/frame.h"
 #include "zms/core/media_track.h"
@@ -24,8 +24,6 @@
 #include "zms/protocol/http/request_reader.h"
 #include "zms/protocol/http/flv_client.h"
 #include "zms/protocol/http/hls_client.h"
-#include "zms/protocol/srt/srt_server.h"
-#include "zms/protocol/srt/streamid.h"
 
 /* 服务端会话接口（*_server.h / session.h / session_auth.h / whep.h）已归位到
  * zms/session.h 聚合头；本头只保留纯线协议编解码。 */

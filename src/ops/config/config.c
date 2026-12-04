@@ -195,15 +195,6 @@ static const zms_cfg_field k_api[] = {
     {"secret", NULL, ZMS_CFG_F_STR, OFF(http, api_secret), STSZ(http, api_secret), NULL},
     {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
 
-/* [srt] */
-static const zms_cfg_field k_srt[] = {
-    {"port", NULL, ZMS_CFG_F_UINT, OFF(srt, port), 0, NULL},
-    {"timeoutSec", "timeout_sec", ZMS_CFG_F_INT, OFF(srt, timeout_sec), 0, NULL},
-    {"latencyMul", "latency_mul", ZMS_CFG_F_INT, OFF(srt, latency_mul), 0, NULL},
-    {"pktBufSize", "pkt_buf_size", ZMS_CFG_F_INT, OFF(srt, pkt_buf_size), 0, NULL},
-    {"passPhrase", "passphrase", ZMS_CFG_F_STR, OFF(srt, passphrase), STSZ(srt, passphrase), NULL},
-    {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
-
 /* [webrtc] */
 static const zms_cfg_field k_webrtc[] = {
     {"enable", NULL, ZMS_CFG_F_BOOL, OFF(webrtc, enable), 0, NULL},
@@ -252,7 +243,6 @@ static const zms_cfg_field k_webrtc[] = {
 static const zms_cfg_field k_protocol[] = {
     {"enable_rtmp", NULL, ZMS_CFG_F_BOOL, OFF(protocol, enable_rtmp), 0, NULL},
     {"enable_rtsp", NULL, ZMS_CFG_F_BOOL, OFF(protocol, enable_rtsp), 0, NULL},
-    {"enable_srt", NULL, ZMS_CFG_F_BOOL, OFF(protocol, enable_srt), 0, NULL},
     {"enable_hls", NULL, ZMS_CFG_F_BOOL, OFF(protocol, enable_hls), 0, NULL},
     {"enable_hls_fmp4", "enableHlsFmp4", ZMS_CFG_F_BOOL, OFF(protocol, enable_hls_fmp4), 0, NULL},
     {"hls_demand", "hlsDemand", ZMS_CFG_F_BOOL, OFF(protocol, hls_demand), 0, NULL},
@@ -368,90 +358,6 @@ static const zms_cfg_field k_ssl[] = {
     {"client_key", NULL, ZMS_CFG_F_STR, OFF(ssl, client_key), STSZ(ssl, client_key), NULL},
     {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
 
-/* [onvif] */
-static const zms_cfg_field k_onvif[] = {
-    {"enable", NULL, ZMS_CFG_F_BOOL, OFF(onvif, enable), 0, NULL},
-    {"server_enable", "serverEnable", ZMS_CFG_F_BOOL, OFF(onvif, server_enable), 0, NULL},
-    {"server_name", "serverName", ZMS_CFG_F_STR, OFF(onvif, server_name),
-     STSZ(onvif, server_name), NULL},
-    {"server_uuid", "serverUuid", ZMS_CFG_F_STR, OFF(onvif, server_uuid),
-     STSZ(onvif, server_uuid), NULL},
-    {"default_vhost", "defaultVhost", ZMS_CFG_F_STR, OFF(onvif, default_vhost),
-     STSZ(onvif, default_vhost), NULL},
-    {"default_app", "defaultApp", ZMS_CFG_F_STR, OFF(onvif, default_app),
-     STSZ(onvif, default_app), NULL},
-    {"auth_user", "authUser", ZMS_CFG_F_STR, OFF(onvif, auth_user), STSZ(onvif, auth_user), NULL},
-    {"auth_pass", "authPass", ZMS_CFG_F_STR, OFF(onvif, auth_pass), STSZ(onvif, auth_pass), NULL},
-    {"timeout_ms", "timeoutMs", ZMS_CFG_F_INT, OFF(onvif, timeout_ms), 0, NULL},
-    {"retry_count", "retryCount", ZMS_CFG_F_INT, OFF(onvif, retry_count), 0, NULL},
-    {"reconnect_delay_ms", "reconnectDelayMs", ZMS_CFG_F_INT, OFF(onvif, reconnect_delay_ms), 0,
-     NULL},
-    {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
-
-/* [gb28181] */
-static const zms_cfg_field k_gb28181[] = {
-    {"enable", NULL, ZMS_CFG_F_BOOL, OFF(gb28181, enable), 0, NULL},
-    {"platform_id", "platformId", ZMS_CFG_F_STR, OFF(gb28181, platform_id),
-     STSZ(gb28181, platform_id), NULL},
-    {"platform_domain", "platformDomain", ZMS_CFG_F_STR, OFF(gb28181, platform_domain),
-     STSZ(gb28181, platform_domain), NULL},
-    {"platform_ip", "platformIp", ZMS_CFG_F_STR, OFF(gb28181, platform_ip),
-     STSZ(gb28181, platform_ip), NULL},
-    {"platform_port", "platformPort", ZMS_CFG_F_UINT, OFF(gb28181, platform_port), 0, NULL},
-    {"device_id", "deviceId", ZMS_CFG_F_STR, OFF(gb28181, device_id), STSZ(gb28181, device_id),
-     NULL},
-    {"device_name", "deviceName", ZMS_CFG_F_STR, OFF(gb28181, device_name),
-     STSZ(gb28181, device_name), NULL},
-    {"manufacturer", NULL, ZMS_CFG_F_STR, OFF(gb28181, manufacturer),
-     STSZ(gb28181, manufacturer), NULL},
-    {"model", NULL, ZMS_CFG_F_STR, OFF(gb28181, model), STSZ(gb28181, model), NULL},
-    {"firmware", NULL, ZMS_CFG_F_STR, OFF(gb28181, firmware), STSZ(gb28181, firmware), NULL},
-    {"username", NULL, ZMS_CFG_F_STR, OFF(gb28181, username), STSZ(gb28181, username), NULL},
-    {"password", NULL, ZMS_CFG_F_STR, OFF(gb28181, password), STSZ(gb28181, password), NULL},
-    {"local_ip", "localIp", ZMS_CFG_F_STR, OFF(gb28181, local_ip), STSZ(gb28181, local_ip), NULL},
-    {"local_port", "localPort", ZMS_CFG_F_UINT, OFF(gb28181, local_port), 0, NULL},
-    {"sip_transport", "sipTransport", ZMS_CFG_F_STR, OFF(gb28181, sip_transport),
-     STSZ(gb28181, sip_transport), NULL},
-    {"sip_mode", "sipMode", ZMS_CFG_F_STR, OFF(gb28181, sip_mode), STSZ(gb28181, sip_mode), NULL},
-    {"tls_ca", "tlsCa", ZMS_CFG_F_STR, OFF(gb28181, tls_ca), STSZ(gb28181, tls_ca), NULL},
-    {"tls_cert", "tlsCert", ZMS_CFG_F_STR, OFF(gb28181, tls_cert), STSZ(gb28181, tls_cert), NULL},
-    {"tls_key", "tlsKey", ZMS_CFG_F_STR, OFF(gb28181, tls_key), STSZ(gb28181, tls_key), NULL},
-    {"tls_verify_peer", "tlsVerifyPeer", ZMS_CFG_F_BOOL, OFF(gb28181, tls_verify_peer), 0, NULL},
-    {"register_expires", "registerExpires", ZMS_CFG_F_INT, OFF(gb28181, register_expires), 0, NULL},
-    {"keepalive_interval", "keepaliveInterval", ZMS_CFG_F_INT,
-     OFF(gb28181, keepalive_interval), 0, NULL},
-    {"channels", NULL, ZMS_CFG_F_STR, OFF(gb28181, channels), STSZ(gb28181, channels), NULL},
-    {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
-
-/* [gb28181_platform] */
-static const zms_cfg_field k_gb28181_platform[] = {
-    {"enable", NULL, ZMS_CFG_F_BOOL, OFF(gb28181_platform, enable), 0, NULL},
-    {"id", NULL, ZMS_CFG_F_STR, OFF(gb28181_platform, id), STSZ(gb28181_platform, id), NULL},
-    {"domain", NULL, ZMS_CFG_F_STR, OFF(gb28181_platform, domain),
-     STSZ(gb28181_platform, domain), NULL},
-    {"password", NULL, ZMS_CFG_F_STR, OFF(gb28181_platform, password),
-     STSZ(gb28181_platform, password), NULL},
-    {"advertise_ip", "advertiseIp", ZMS_CFG_F_STR, OFF(gb28181_platform, advertise_ip),
-     STSZ(gb28181_platform, advertise_ip), NULL},
-    {"listen_port", "listenPort", ZMS_CFG_F_UINT, OFF(gb28181_platform, listen_port), 0, NULL},
-    {"transport", NULL, ZMS_CFG_F_STR, OFF(gb28181_platform, transport),
-     STSZ(gb28181_platform, transport), NULL},
-    {"tls_cert", "tlsCert", ZMS_CFG_F_STR, OFF(gb28181_platform, tls_cert),
-     STSZ(gb28181_platform, tls_cert), NULL},
-    {"tls_key", "tlsKey", ZMS_CFG_F_STR, OFF(gb28181_platform, tls_key),
-     STSZ(gb28181_platform, tls_key), NULL},
-    {"tls_ca", "tlsCa", ZMS_CFG_F_STR, OFF(gb28181_platform, tls_ca),
-     STSZ(gb28181_platform, tls_ca), NULL},
-    {"tls_verify_peer", "tlsVerifyPeer", ZMS_CFG_F_BOOL, OFF(gb28181_platform, tls_verify_peer),
-     0, NULL},
-    {"keepalive_timeout_sec", "keepaliveTimeoutSec", ZMS_CFG_F_INT,
-     OFF(gb28181_platform, keepalive_timeout_sec), 0, NULL},
-    {"media_vhost", "mediaVhost", ZMS_CFG_F_STR, OFF(gb28181_platform, media_vhost),
-     STSZ(gb28181_platform, media_vhost), NULL},
-    {"media_app", "mediaApp", ZMS_CFG_F_STR, OFF(gb28181_platform, media_app),
-     STSZ(gb28181_platform, media_app), NULL},
-    {NULL, NULL, ZMS_CFG_F_STR, 0, 0, NULL}};
-
 /* [storage] 云存储宿主（zstorage 进程内链 libzms） */
 
 #undef OFF
@@ -466,11 +372,9 @@ typedef struct {
 
 static const zms_section_map k_sections[] = {
     {"general", k_general}, {"rtmp", k_rtmp},   {"rtsp", k_rtsp},     {"http", k_http},
-    {"api", k_api},         {"srt", k_srt},     {"webrtc", k_webrtc}, {"protocol", k_protocol},
+    {"api", k_api},         {"webrtc", k_webrtc}, {"protocol", k_protocol},
     {"hls", k_hls},         {"proxy", k_proxy}, {"record", k_record}, {"play", k_play},
-    {"hook", k_hook},       {"auth", k_auth},   {"ssl", k_ssl},       {"onvif", k_onvif},
-    {"gb28181", k_gb28181},
-    {"gb28181_platform", k_gb28181_platform},
+    {"hook", k_hook},       {"auth", k_auth},   {"ssl", k_ssl},
     {NULL, NULL}};
 
 /* ── apply_kv：查表写入 ───────────────────────────────────────────────────── */
@@ -530,7 +434,7 @@ void zms_config_default(zms_config *cfg)
     cfg->general.gop_cache_sec = 5;
     cfg->general.vod_work_threads = 2;
 
-    /* [rtmp/rtsp/http/srt] */
+    /* [rtmp/rtsp/http] */
     cfg->rtmp.port = 1935;
     cfg->rtsp.port = 554;
     cfg->rtsp.rtp_transport_type = -1;
@@ -538,16 +442,11 @@ void zms_config_default(zms_config *cfg)
     cfg->rtsp.multicast_port_base = 0;
     cfg->rtsp.multicast_ttl = 16;
     cfg->rtsp.low_latency = 0;
-    cfg->srt.port = 9000;
-    cfg->srt.timeout_sec = 5;
-    cfg->srt.latency_mul = 4;
-    cfg->srt.pkt_buf_size = 8192;
     cfg->http.port = 8080;
 
     /* [protocol] */
     cfg->protocol.enable_rtmp = 1;
     cfg->protocol.enable_rtsp = 1;
-    cfg->protocol.enable_srt = 1;
     cfg->protocol.enable_hls = 1;
     cfg->protocol.enable_hls_fmp4 = 0;
     cfg->protocol.hls_demand = 0;
@@ -578,7 +477,7 @@ void zms_config_default(zms_config *cfg)
     cfg->hook.retry_count = 1;
     cfg->hook.retry_delay_sec = 3.f;
     cfg->hook.keepalive_interval_sec = 30;
-    strncpy(cfg->hook.stream_changed_schemas, "rtsp/rtmp/srt/rtp-ps/webrtc",
+    strncpy(cfg->hook.stream_changed_schemas, "rtsp/rtmp/rtp-ps/webrtc",
             sizeof(cfg->hook.stream_changed_schemas) - 1);
 
     /* [record] */
@@ -589,37 +488,6 @@ void zms_config_default(zms_config *cfg)
 
     /* [ssl] */
     cfg->ssl.verify_peer = 1;
-
-    /* [onvif] */
-    cfg->onvif.enable = 0;
-    cfg->onvif.server_enable = 0;
-    strncpy(cfg->onvif.server_name, "ZMS", sizeof(cfg->onvif.server_name) - 1);
-    strncpy(cfg->onvif.default_app, "onvif", sizeof(cfg->onvif.default_app) - 1);
-    cfg->onvif.timeout_ms = 5000;
-    cfg->onvif.retry_count = -1;
-    cfg->onvif.reconnect_delay_ms = 3000;
-
-    /* [gb28181] */
-    cfg->gb28181.enable = 0;
-    cfg->gb28181.platform_port = 5060;
-    cfg->gb28181.local_port = 5060;
-    strncpy(cfg->gb28181.sip_transport, "udp", sizeof(cfg->gb28181.sip_transport) - 1);
-    strncpy(cfg->gb28181.sip_mode, "client", sizeof(cfg->gb28181.sip_mode) - 1);
-    cfg->gb28181.register_expires = 3600;
-    cfg->gb28181.keepalive_interval = 60;
-    strncpy(cfg->gb28181.device_name, "ZMS-IPC", sizeof(cfg->gb28181.device_name) - 1);
-    strncpy(cfg->gb28181.manufacturer, "Zero", sizeof(cfg->gb28181.manufacturer) - 1);
-    strncpy(cfg->gb28181.model, "ZMS", sizeof(cfg->gb28181.model) - 1);
-    strncpy(cfg->gb28181.firmware, "0.5.0", sizeof(cfg->gb28181.firmware) - 1);
-
-    /* [gb28181_platform] */
-    cfg->gb28181_platform.enable = 0;
-    cfg->gb28181_platform.listen_port = 5060;
-    strncpy(cfg->gb28181_platform.transport, "udp",
-            sizeof(cfg->gb28181_platform.transport) - 1);
-    cfg->gb28181_platform.keepalive_timeout_sec = 180;
-    strncpy(cfg->gb28181_platform.media_app, "gb28181",
-            sizeof(cfg->gb28181_platform.media_app) - 1);
 
     /* [webrtc] */
     cfg->webrtc.enable = 1;

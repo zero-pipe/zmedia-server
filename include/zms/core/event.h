@@ -35,7 +35,6 @@ typedef struct zms_media_server_ports {
     unsigned rtmp;
     unsigned rtsp;
     unsigned http;
-    unsigned srt;
 } zms_media_server_ports;
 
 /** 推流来源类型 */
@@ -43,7 +42,6 @@ typedef enum {
     ZMS_ORIGIN_UNKNOWN = 0,
     ZMS_ORIGIN_RTMP_PUSH = 1,
     ZMS_ORIGIN_RTSP_PUSH = 2,
-    ZMS_ORIGIN_SRT_PUSH = 4,
     ZMS_ORIGIN_PULL = 8,
     ZMS_ORIGIN_MP4_VOD = 16,
     ZMS_ORIGIN_RTP_PS_PUSH = 32,

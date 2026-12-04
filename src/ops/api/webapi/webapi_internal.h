@@ -12,7 +12,6 @@
 #include "zms/ops/config/config.h"
 #include "zms/core/auth.h"
 #include "zms/core/event.h"
-#include "zms/device/onvif/onvif.h"
 #include "zn/util/buf.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -48,8 +47,8 @@ typedef struct zms_webapi_query_map {
     char file_path[ZMS_CFG_PATH_MAX];
     char stamp[32];
     char speed[16];
-    /* ONVIF */
-    char addr[ZMS_ONVIF_XADDR_MAX];
+    /* 设备接入参数（ONVIF/GB28181 已移除，字段保留供通用 query 解析） */
+    char addr[256];
     char user[64];
     char pass[128];
     char profile[64];

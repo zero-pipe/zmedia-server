@@ -25,7 +25,7 @@ static void fill_stream_stats(const zms_media_source *s, zms_media_stats_view *s
 
 static const zms_media_server_ports *resolve_ports(const zms_media_server_ports *ports)
 {
-    if (ports && (ports->rtmp || ports->rtsp || ports->http || ports->srt)) {
+    if (ports && (ports->rtmp || ports->rtsp || ports->http)) {
         return ports;
     }
     return zms_media_events_server_ports();
@@ -42,13 +42,11 @@ static int append_play_urls(zms_json_buf *jb, const zms_media_source *s,
     zms_media_urls_build(&u, s, eff);
     return zms_json_buf_append(jb,
                                ",\"originUrl\":\"%s\""
-                               ",\"srtUrl\":\"%s\""
                                ",\"rtmpUrl\":\"%s\""
                                ",\"rtspUrl\":\"%s\""
                                ",\"httpFlvUrl\":\"%s\""
                                ",\"hlsUrl\":\"%s\"",
-                               u.origin, s->publish_origin == ZMS_ORIGIN_SRT_PUSH ? u.origin : "",
-                               u.rtmp_play, u.rtsp_play, u.http_flv, u.hls);
+                               u.origin, u.rtmp_play, u.rtsp_play, u.http_flv, u.hls);
 }
 
 int zms_json_buf_append(zms_json_buf *jb, const char *fmt, ...)

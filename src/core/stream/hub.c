@@ -521,8 +521,8 @@ static zms_media_source *find_by_stream_id_suffix(const char *vhost, const char 
  *
  * 为什么需要回退：同一个流可能通过不同协议接入（推流端用 RTMP，播端却用
  * RTSP/WebRTC 拉），schema 不完全对齐。约定：
- *   - RTSP/SRT 请求 → 依次兜底 RTP_PS、RTMP（这三种是常见的“同一路实时流”入口）；
- *   - RTMP 请求 → 依次兜底 SRT、RTSP、RTP_PS；
+ *   - RTSP 请求 → 依次兜底 RTP_PS、RTMP（常见的“同一路实时流”入口）；
+ *   - RTMP 请求 → 依次兜底 RTSP、RTP_PS；
  *   - 无 schema（空）按 RTMP → RTP_PS 兜底。
  * 每一步都先按 (stream) 精确匹配，再按 stream_requested（推流原始名）匹配，
  * 因为对外 stream 名可能与推流时上报的不一致（见 find_by_stream_requested）。
@@ -547,7 +547,7 @@ zms_media_source *zms_media_source_find_api_ex(const char *schema, const char *v
         if (s) {
             return s;
         }
-        if (strcmp(schema, ZMS_SCHEMA_RTSP) == 0 || strcmp(schema, ZMS_SCHEMA_SRT) == 0) {
+        if (strcmp(schema, ZMS_SCHEMA_RTSP) == 0) {
             s = zms_media_source_find_ex(ZMS_SCHEMA_RTP_PS, vh, app, stream);
             if (s) {
                 return s;
@@ -563,14 +563,6 @@ zms_media_source *zms_media_source_find_api_ex(const char *schema, const char *v
             return find_by_stream_requested(ZMS_SCHEMA_RTMP, vh, app, stream);
         }
         if (strcmp(schema, ZMS_SCHEMA_RTMP) == 0) {
-            s = zms_media_source_find_ex(ZMS_SCHEMA_SRT, vh, app, stream);
-            if (s) {
-                return s;
-            }
-            s = find_by_stream_requested(ZMS_SCHEMA_SRT, vh, app, stream);
-            if (s) {
-                return s;
-            }
             s = zms_media_source_find_ex(ZMS_SCHEMA_RTSP, vh, app, stream);
             if (s) {
                 return s;
@@ -606,8 +598,8 @@ zms_media_source *zms_media_source_find_api(const char *schema, const char *app,
     return zms_media_source_find_api_ex(schema, ZMS_DEFAULT_VHOST, app, stream);
 }
 
-/* filter_match 里 schema 的特殊判断：请求 schema 为 RTSP/SRT 时视为“任意”放行。
- * 因为这两类是拉流协议，实际源可能以 RTP_PS/RTMP 形式存在，若严格按 schema 过滤
+/* filter_match 里 schema 的特殊判断：请求 schema 为 RTSP 时视为“任意”放行。
+ * 因为它是拉流协议，实际源可能以 RTP_PS/RTMP 形式存在，若严格按 schema 过滤
  * 就会把本该回忆源过滤掉。其余字段（vhost/app/stream）非空才参与比较。 */
 static int filter_match(const zms_media_source *s, const zms_media_source_filter *f)
 {
@@ -621,8 +613,7 @@ static int filter_match(const zms_media_source *s, const zms_media_source_filter
         return 0;
     }
     if (f->schema && f->schema[0]) {
-        if (strcmp(f->schema, s->schema) != 0 && strcmp(f->schema, ZMS_SCHEMA_RTSP) != 0 &&
-            strcmp(f->schema, ZMS_SCHEMA_SRT) != 0) {
+        if (strcmp(f->schema, s->schema) != 0 && strcmp(f->schema, ZMS_SCHEMA_RTSP) != 0) {
             return 0;
         }
     }

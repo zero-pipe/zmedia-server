@@ -112,7 +112,6 @@ set(ZMS_PROTOCOL_SOURCES
     src/protocol/rtsp/rtp_port.c
     src/pull/player.c
     src/pull/proxy.c
-    src/protocol/srt/streamid.c
     src/protocol/rtsp/interleaved.c
     src/protocol/http/hls_client.c
     src/protocol/http/flv_client.c
@@ -208,9 +207,6 @@ set(ZMS_OPS_SOURCES
     src/ops/api/webapi/webapi_proxy.c
     src/ops/api/webapi/webapi_record.c
     src/ops/api/webapi/webapi_webrtc.c
-    src/ops/api/webapi/onvif_api.c
-    src/ops/api/webapi/gb28181_api.c
-    src/ops/api/webapi/device_api.c
     src/ops/api/webapi/webapi_http_handler.c
     src/ops/api/webhook/webhook_client.c
 )
@@ -226,26 +222,4 @@ set(ZMS_UTIL_SOURCES
     src/util/hex_decode.c
     src/util/base64.c
     src/util/http_client.c
-)
-
-# 设备接入（控制面）：ONVIF 客户端 / 设备端；GB28181 设备端（信令 + PS/RTP 发送）
-set(ZMS_DEVICE_SOURCES
-    src/device/onvif/soap.c
-    src/device/onvif/wsd.c
-    src/device/onvif/onvif_client.c
-    src/device/onvif/onvif_registry.c
-    src/device/onvif/onvif_server.c
-    src/device/core/device_core.c
-    src/device/core/device_command.c
-    src/device/core/device_event.c
-    src/device/core/device_ptz.c
-    src/device/core/sip_transport.c
-    src/device/core/record_index.c
-    src/device/gb28181/gb_sip.c
-    src/device/gb28181/gb_manscdp.c
-    src/device/gb28181/gb_device.c
-    src/device/gb28181/gb_invite.c
-    src/device/gb28181/gb_media.c
-    src/device/gb28181/gb_playback.c
-    src/device/gb28181/gb_platform.c
 )

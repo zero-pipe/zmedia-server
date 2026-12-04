@@ -24,7 +24,6 @@
 #include "zms/protocol/rtmp/protocol.h"
 #include "zms/message/xml.h"
 #include "zn/util/log.h"
-#include "device/gb28181/gb28181_internal.h"
 
 /* ── HTTP 报文解析 ─────────────────────────────────────────────────────── */
 static void fuzz_http(const uint8_t *data, size_t size)
@@ -85,20 +84,6 @@ static void fuzz_rtsp(const uint8_t *data, size_t size)
     (void)zms_rtsp_message_get(&msg, "CSeq");
     (void)zms_rtsp_message_content_length(&msg);
     zms_rtsp_message_clear(&msg);
-}
-
-/* ── SIP 消息解析（GB28181 设备/平台信令面）────────────────────────────── */
-static void fuzz_sip(const uint8_t *data, size_t size)
-{
-    gb_sip_msg m;
-
-    memset(&m, 0, sizeof(m));
-    (void)gb_sip_parse(data, size, "127.0.0.1", 5060, &m);
-    (void)gb_sip_hdr(&m, "Call-ID");
-    {
-        char user[64];
-        gb_sip_uri_user(gb_sip_hdr(&m, "To"), user, sizeof(user));
-    }
 }
 
 /* ── XML / MANSCDP 文本助手 ────────────────────────────────────────────── */
@@ -171,7 +156,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         fuzz_rtsp(data, size);
         break;
     case 3:
-        fuzz_sip(data, size);
+        /* SIP / GB28181 协议已移除，保留编号占位。 */
         break;
     case 4:
         fuzz_xml(data, size);

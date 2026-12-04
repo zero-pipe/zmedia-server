@@ -28,7 +28,6 @@ extern "C" {
 
 #define ZMS_SCHEMA_RTMP "rtmp"
 #define ZMS_SCHEMA_RTSP "rtsp"
-#define ZMS_SCHEMA_SRT "srt"
 #define ZMS_SCHEMA_RTP_PS "rtp-ps"
 
 typedef struct zms_media_source {

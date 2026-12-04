@@ -27,13 +27,6 @@
 #include "zms/ops/api/webapi/webapi.h"
 #include "zms/vod/io/source.h"
 #include "zms/util/thread_pool.h"
-#include "zms/device/onvif/onvif_registry.h"
-#include "zms/device/onvif/onvif_server.h"
-#include "zms/device/gb28181/gb28181.h"
-#include "zms/device/gb28181/gb28181_platform.h"
-#include "zms/device/core/device_core.h"
-#include "zms/device/core/device_event.h"
-#include "zms/device/core/device_ptz.h"
 #include "zn/poller/poller_pool.h"
 #include "zn/util/log.h"
 #include "zn/net/ssl.h"
@@ -42,10 +35,6 @@
 /** destroy 时排空 poller async 的等待（ms）；过短易漏掉跨线程 buf release */
 #ifndef ZMS_SERVER_SHUTDOWN_DRAIN_MS
 #define ZMS_SERVER_SHUTDOWN_DRAIN_MS 200u
-#endif
-
-#ifdef ZMS_HAVE_SRT
-#include "zms/protocol/srt/srt_server.h"
 #endif
 
 #ifdef _WIN32
@@ -74,9 +63,6 @@ struct zms_server {
     zms_http_server *http;
     zn_ssl_ctx *ssl_ctx;
     zms_rtsp_server *rtsp;
-#ifdef ZMS_HAVE_SRT
-    zms_srt_server *srt;
-#endif
     zms_live_pull_proxy *proxy;
 
     int started;
@@ -165,10 +151,6 @@ static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
     /* 0 会让所有异步 IO 退化到 poller 线程上同步执行：强制至少 1 个线程。 */
     zms_vod_thread_pool_init(s->cfg.general.vod_work_threads > 0 ? s->cfg.general.vod_work_threads
                                                                  : 1);
-    zms_onvif_registry_init();
-    zms_device_core_init();
-    zms_device_event_init();
-    zms_device_ptz_init();
     gop_tg = s->cfg.general.gop_target_gops;
     if (gop_tg == 0) {
         gop_tg = ZMS_GOP_QUEUE_TARGET_GOPS;
@@ -211,10 +193,6 @@ static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
 
 static void server_runtime_shutdown(zms_server *s)
 {
-    zms_device_ptz_fini();
-    zms_device_event_fini();
-    zms_device_core_fini();
-    zms_onvif_registry_fini();
     if (s->poller_pool) {
         /*
          * 1) 线程仍在跑时排空 async（含无锁池跨线程 release 回投）
@@ -245,9 +223,6 @@ static void server_fill_ports(const zms_server *s, zms_media_server_ports *ports
     ports->rtmp = s->rtmp ? (unsigned)zms_rtmp_server_port(s->rtmp) : s->cfg.rtmp.port;
     ports->rtsp = s->rtsp ? (unsigned)zms_rtsp_server_port(s->rtsp) : s->cfg.rtsp.port;
     ports->http = s->http ? (unsigned)zms_http_server_port(s->http) : s->cfg.http.port;
-#ifdef ZMS_HAVE_SRT
-    ports->srt = s->srt ? (unsigned)zms_srt_server_port(s->srt) : s->cfg.srt.port;
-#endif
 }
 
 static void print_play_urls(const zms_media_server_ports *ports, const zms_media_source *src)
@@ -282,12 +257,6 @@ static void print_generic_play_urls(const zms_media_server_ports *ports, const z
     printf("      HTTP-DASH: http://127.0.0.1:%u/live/{stream}.mpd\r\n", ports->http);
     printf("      RTSP     : rtsp://127.0.0.1:%u/live/{stream}\r\n", ports->rtsp);
     printf("      RTMP     : rtmp://127.0.0.1:%u/live/{stream}\r\n", ports->rtmp);
-#ifdef ZMS_HAVE_SRT
-    if (ports->srt) {
-        printf("      SRT      : srt://127.0.0.1:%u?streamid=#!::r=live/{stream},m=request\r\n",
-               ports->srt);
-    }
-#endif
 #if defined(ZMS_ENABLE_WEBRTC) && ZMS_ENABLE_WEBRTC
     if (!cfg || cfg->webrtc.enable) {
         printf(
@@ -463,29 +432,6 @@ static zn_err_t server_start_services(zms_server *s)
         }
     }
 
-#ifdef ZMS_HAVE_SRT
-    if (cfg->protocol.enable_srt) {
-        zms_srt_server_opts srtopts = {
-            .poller = s->main_poller,
-            .host = lhost,
-            .port = (uint16_t)(cfg->srt.port ? cfg->srt.port : 9000),
-            .timeout_sec = cfg->srt.timeout_sec,
-            .latency_mul = cfg->srt.latency_mul,
-            .pkt_buf_size = cfg->srt.pkt_buf_size,
-            .passphrase = cfg->srt.passphrase,
-        };
-        s->srt = zms_srt_server_create(&srtopts);
-        if (!s->srt) {
-            zn_error("SRT service create failed");
-            return ZN_ERR_IO;
-        }
-    }
-#else
-    if (cfg->protocol.enable_srt) {
-        zn_warn("enable_srt=1 but binary built without ZMS_ENABLE_SRT");
-    }
-#endif
-
     if (s->rtmp) {
         err = zms_rtmp_server_start(s->rtmp);
         if (err != ZN_OK) {
@@ -498,78 +444,6 @@ static zn_err_t server_start_services(zms_server *s)
     if (err != ZN_OK) {
         zn_error("HTTP listen failed port=%u: %s", cfg->http.port, zn_strerror(err));
         return err;
-    }
-
-    /* ONVIF 设备端：HTTP 端口就绪后启动（发现应答 + /onvif/* 服务） */
-    /* 依赖 HTTP 服务器已 start（需要复用其端口做发现/路由），故放在 HTTP 之后。 */
-    zms_onvif_server_routes_register();
-    if (cfg->onvif.server_enable) {
-        zms_onvif_server_opts oopts;
-        memset(&oopts, 0, sizeof(oopts));
-        oopts.poller = s->main_poller;
-        oopts.advertise_host = cfg->general.extern_ip;
-        oopts.http_port = zms_http_server_port(s->http);
-        oopts.rtsp_port = cfg->rtsp.port;
-        oopts.name = cfg->onvif.server_name;
-        oopts.uuid = cfg->onvif.server_uuid;
-        oopts.discovery = 1;
-        if (zms_onvif_server_start(&oopts) != 0) {
-            zn_warn("ONVIF device server start failed");
-        }
-    }
-
-    /* GB28181 平台端：接受下级设备注册（需先于设备端监听） */
-    if (cfg->gb28181_platform.enable) {
-        zms_gb28181_platform_opts popts;
-        memset(&popts, 0, sizeof(popts));
-        popts.id = cfg->gb28181_platform.id;
-        popts.domain = cfg->gb28181_platform.domain;
-        popts.password = cfg->gb28181_platform.password;
-        popts.advertise_ip = cfg->gb28181_platform.advertise_ip;
-        popts.listen_port = cfg->gb28181_platform.listen_port;
-        popts.transport = cfg->gb28181_platform.transport;
-        popts.tls_cert = cfg->gb28181_platform.tls_cert;
-        popts.tls_key = cfg->gb28181_platform.tls_key;
-        popts.tls_ca = cfg->gb28181_platform.tls_ca;
-        popts.tls_verify_peer = cfg->gb28181_platform.tls_verify_peer;
-        popts.keepalive_timeout_sec = cfg->gb28181_platform.keepalive_timeout_sec;
-        popts.media_vhost = cfg->gb28181_platform.media_vhost;
-        popts.media_app = cfg->gb28181_platform.media_app;
-        if (zms_gb28181_platform_start(&popts) != 0) {
-            zn_warn("GB28181 platform start failed");
-        }
-    }
-
-    /* GB28181 设备端：注册到上级平台（SIP + PS/RTP 发送） */
-    if (cfg->gb28181.enable) {
-        zms_gb28181_opts gopts;
-        memset(&gopts, 0, sizeof(gopts));
-        gopts.platform_id = cfg->gb28181.platform_id;
-        gopts.platform_domain = cfg->gb28181.platform_domain;
-        gopts.platform_ip = cfg->gb28181.platform_ip;
-        gopts.platform_port = cfg->gb28181.platform_port;
-        gopts.device_id = cfg->gb28181.device_id;
-        gopts.device_name = cfg->gb28181.device_name;
-        gopts.manufacturer = cfg->gb28181.manufacturer;
-        gopts.model = cfg->gb28181.model;
-        gopts.firmware = cfg->gb28181.firmware;
-        gopts.username = cfg->gb28181.username;
-        gopts.password = cfg->gb28181.password;
-        gopts.local_ip = cfg->gb28181.local_ip;
-        gopts.local_port = cfg->gb28181.local_port;
-        gopts.sip_transport = cfg->gb28181.sip_transport;
-        gopts.sip_mode = cfg->gb28181.sip_mode;
-        gopts.tls_ca = cfg->gb28181.tls_ca;
-        gopts.tls_cert = cfg->gb28181.tls_cert;
-        gopts.tls_key = cfg->gb28181.tls_key;
-        gopts.tls_verify_peer = cfg->gb28181.tls_verify_peer;
-        gopts.register_expires = cfg->gb28181.register_expires;
-        gopts.keepalive_interval = cfg->gb28181.keepalive_interval;
-        gopts.channels = cfg->gb28181.channels;
-        gopts.poller_pool = s->poller_pool;
-        if (zms_gb28181_start(&gopts) != 0) {
-            zn_warn("GB28181 device server start failed");
-        }
     }
 
     if (s->rtsp) {
@@ -595,16 +469,6 @@ static zn_err_t server_start_services(zms_server *s)
             return err;
         }
     }
-
-#ifdef ZMS_HAVE_SRT
-    if (s->srt) {
-        err = zms_srt_server_start(s->srt);
-        if (err != ZN_OK) {
-            zn_error("SRT listen failed port=%u: %s", cfg->srt.port, zn_strerror(err));
-            return err;
-        }
-    }
-#endif
 
     /* 所有监听已就绪、端口确定，向 web 平台自注册并开启心跳续注册。 */
     {
@@ -658,12 +522,9 @@ static zn_err_t server_start_proxy(zms_server *s)
 
 static void server_stop_services(zms_server *s)
 {
-    /* 关闭顺序与启动大致相反：先停“上层客户端”（GB28181/ONVIF/wheel 拉流），
-     * 再停 HLS/webhook/auth 等中间层，最后才停底层监听（RTSP/SRT/HTTP/RTMP）与
+    /* 关闭顺序与启动大致相反：先停“上层客户端”（拉流代理），
+     * 再停 HLS/webhook/auth 等中间层，最后才停底层监听（RTSP/HTTP/RTMP）与
      * 事件系统。这样上层关闭时底层还能回包/收尾，避免半关状态。 */
-    zms_gb28181_stop();
-    zms_gb28181_platform_stop();
-    zms_onvif_server_stop();
     zms_http_hls_fini();
     zms_webhook_fini();
     zms_auth_fini();
@@ -675,13 +536,6 @@ static void server_stop_services(zms_server *s)
         s->rtsp = NULL;
     }
     zms_rtsp_udp_registry_fini();
-#ifdef ZMS_HAVE_SRT
-    if (s->srt) {
-        zms_srt_server_stop(s->srt);
-        zms_srt_server_destroy(s->srt);
-        s->srt = NULL;
-    }
-#endif
     if (s->http) {
         zms_http_server_stop(s->http);
         zms_http_server_destroy(s->http);
@@ -820,11 +674,6 @@ zn_err_t zms_server_start(zms_server *s)
         zn_info("process pid=%lu", (unsigned long)GetCurrentProcessId());
 #endif
         zn_info("Listen RTMP=%u RTSP=%u HTTP=%u", ports.rtmp, ports.rtsp, ports.http);
-#ifdef ZMS_HAVE_SRT
-        if (s->srt) {
-            zn_info("Listen SRT=%u", ports.srt);
-        }
-#endif
         zms_media_events_set_server_ports(&ports);
         zms_media_source_log_registry(&ports);
     }
@@ -932,13 +781,6 @@ void zms_server_print_endpoints(const zms_server *s)
                    "rtmp://127.0.0.1:%u/live/{stream}\r\n",
                    ports.rtmp);
         }
-#ifdef ZMS_HAVE_SRT
-        if (s->srt) {
-            printf("      ffmpeg -re -i {file}.mp4 -c copy -f mpegts "
-                   "'srt://127.0.0.1:%u?streamid=#!::r=live/{stream},m=publish'\r\n",
-                   ports.srt);
-        }
-#endif
     }
     printf("  [2] Play:\r\n");
     if (s->proxy) {

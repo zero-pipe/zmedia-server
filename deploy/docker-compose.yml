@@ -6,9 +6,8 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       args:
-        # 需要 WebRTC / SRT 时打开（SRT 依赖 libsrt）
+        # 需要 WebRTC 时打开
         ZMS_ENABLE_WEBRTC: "OFF"
-        ZMS_ENABLE_SRT: "OFF"
     image: zms:latest
     container_name: zms
     restart: unless-stopped

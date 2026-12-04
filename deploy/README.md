@@ -4,7 +4,7 @@
 
 | 文件 | 用途 |
 |------|------|
-| `Dockerfile` | 多阶段构建镜像（debian:12-slim，`--build-arg` 控制 WebRTC/SRT） |
+| `Dockerfile` | 多阶段构建镜像（debian:12-slim，`--build-arg` 控制 WebRTC） |
 | `docker-compose.yml` | 本地/测试编排，含健康检查（`/index/api/system/health`）与 fd 上限 |
 | `zms.service` | systemd unit（`LimitNOFILE`、SIGHUP 重开日志、`NoNewPrivileges`） |
 
@@ -14,8 +14,8 @@
 # 基础镜像（RTMP/RTSP/HTTP-FLV/HLS/DASH）
 docker build -t zms:latest .
 
-# 带 WebRTC（WHEP/WHIP）与 SRT
-docker build --build-arg ZMS_ENABLE_WEBRTC=ON --build-arg ZMS_ENABLE_SRT=ON -t zms:full .
+# 带 WebRTC（WHEP/WHIP）
+docker build --build-arg ZMS_ENABLE_WEBRTC=ON -t zms:full .
 
 docker run --rm -p 1935:1935 -p 8080:8080 -p 8554:8554 \
     -v "$PWD/conf:/etc/zms:ro" -v "$PWD/record:/var/lib/zms/record" \

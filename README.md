@@ -1,6 +1,6 @@
 # Zero Media Server
 
-ZMS 是我用 C99 写的流媒体服务，也可以当库嵌进自己的进程里用。一路推上来的流，可以按需要用 RTMP、RTSP、HTTP-FLV、HLS、DASH 去播；SRT 和 WebRTC（WHIP/WHEP）默认不开，要用再编进去。
+ZMS 是我用 C99 写的流媒体服务，也可以当库嵌进自己的进程里用。一路推上来的流，可以按需要用 RTMP、RTSP、HTTP-FLV、HLS、DASH 去播；WebRTC（WHIP/WHEP）默认不开，要用再编进去。
 
 重点不在「协议越多越好」，而在中间那条共用的媒体路径：进来先把时间线和帧形态理顺，放进 GOP 环形缓存，出去再按各协议重封。协议层尽量薄。我更希望你能直接链 `zms`，自己管启动和退出，而不是只能起一个独立进程当黑盒。
 
@@ -74,7 +74,7 @@ cp conf/config.ini config.ini
 # Windows: build\examples\Release\demo_media_server.exe --config config.ini
 ```
 
-模板里默认端口：RTMP `1935`，RTSP `8554`，HTTP `8080`，SRT `9000`。WebRTC 信令走 HTTP 端口。
+模板里默认端口：RTMP `1935`，RTSP `8554`，HTTP `8080`。WebRTC 信令走 HTTP 端口。
 
 ```bash
 ffmpeg -re -stream_loop -1 -i input.mp4 -c copy -f flv rtmp://127.0.0.1:1935/live/test
@@ -132,7 +132,7 @@ server 内部：
 | `core/` | frame / track / clock / event / GOP / 流注册表 |
 | `media/` | codec / container / wire |
 | `bridge/` | ZM ↔ ZMS 适配（唯一同时认识两边的层） |
-| `protocol/` | RTMP / RTSP / HTTP / SRT / RTP / WebRTC 协议状态机与协议会话 |
+| `protocol/` | RTMP / RTSP / HTTP / RTP / WebRTC 协议状态机与协议会话 |
 | `publish/` | 推流接入编排（ingest、RTMP/RTP 适配） |
 | `play/` | 播放分发与直播输出（HLS / DASH / HTTP-FLV） |
 | `vod/` | 点播文件读取与 play lane |
@@ -157,26 +157,25 @@ RTMP/HTTP-FLV、VOD FLV 与 RTP ingest 全部走共用媒体模型（ZM）；
 |------|------|------|
 | 推 | RTMP | `rtmp://host:1935/live/{stream}` |
 | 推 | RTSP RECORD | `rtsp://host:8554/live/{stream}` |
-| 推 | SRT | `srt://host:9000?streamid=#!::r=live/{stream},m=publish` |
 | 推 | WHIP | `POST http://host:8080/index/api/whip?app=live&stream={stream}` |
-| 播 | RTSP / RTMP / HTTP-FLV / HLS / DASH / SRT / WHEP | 同一个 app / stream |
+| 播 | RTSP / RTMP / HTTP-FLV / HLS / DASH / WHEP | 同一个 app / stream |
 
 | 能力 | 编译 | 配置 |
 |------|------|------|
-| SRT | `-DZMS_ENABLE_SRT=ON` | `[protocol] enable_srt=1`，`[srt] port=` |
 | WebRTC | **默认已编进去**（依赖内置，无需外部包）；不需要时 `-DZMS_ENABLE_WEBRTC=OFF` | `[webrtc] enable=1`，`[general] externIP=` 填外网能访问到的 IP |
 
 ---
 
-## 打开 SRT / WebRTC
+## 打开 WebRTC
 
-### Windows（全开）
+WebRTC（WHIP/WHEP）默认已编进去（zice 依赖内置，无需外部包）；不需要时用 `-DZMS_ENABLE_WEBRTC=OFF` 关掉。
+
+### Windows
 
 依赖目录大致这样摆：
 
 | 依赖 | 路径举例 | 里面要有 |
 |------|----------|----------|
-| libsrt | `D:\srt` | `include\srt\srt.h`、`lib\srt.lib`、`bin\srt.dll` |
 | OpenSSL | `C:\Program Files\OpenSSL-Win64` | `include\openssl\ssl.h` |
 | zice | 仓库自带 | `3rdpart/zice/` |
 
@@ -185,20 +184,16 @@ RTMP/HTTP-FLV、VOD FLV 与 RTP ingest 全部走共用媒体模型（ZM）；
 ```powershell
 cmake -S . -B build `
   -DZN_ENABLE_WEPOLL=ON `
-  -DZMS_ENABLE_SRT=ON `
   -DZMS_ENABLE_WEBRTC=ON `
   -DZMS_WEBRTC_USE_ZICE=ON `
-  -DZMS_SRT_ROOT="D:/srt" `
   -DOPENSSL_ROOT_DIR="C:/Program Files/OpenSSL-Win64"
 
 cmake --build build --config Release
-Copy-Item "D:\srt\bin\srt.dll" "build\examples\Release\"
 ```
 
 配成功时，CMake 输出里大概会有：
 
 ```text
--- ZMS: SRT transport enabled (libsrt found)
 -- ZMS: WebRTC zice enabled
 -- ZMS: WebRTC DTLS-SRTP enabled (OpenSSL)
 ```
@@ -208,11 +203,10 @@ Copy-Item "D:\srt\bin\srt.dll" "build\examples\Release\"
 ### Linux / macOS
 
 ```bash
-# Debian/Ubuntu: sudo apt install libsrt-openssl-dev libssl-dev
-# macOS: brew install srt openssl@3
+# Debian/Ubuntu: sudo apt install libssl-dev
+# macOS: brew install openssl@3
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-  -DZMS_ENABLE_SRT=ON \
   -DZMS_ENABLE_WEBRTC=ON \
   -DZMS_WEBRTC_USE_ZICE=ON
 cmake --build build -j
@@ -224,10 +218,8 @@ macOS 找不到 OpenSSL 时，加上 `-DOPENSSL_ROOT_DIR="$(brew --prefix openss
 
 | 选项 | 默认 | 说明 |
 |------|------|------|
-| `ZMS_ENABLE_SRT` | OFF | 打开 SRT（MPEG-TS），需要 libsrt |
 | `ZMS_ENABLE_WEBRTC` | ON | 打开 WHIP / WHEP（依赖内置；关闭加 `-DZMS_ENABLE_WEBRTC=OFF`） |
 | `ZMS_WEBRTC_USE_ZICE` | ON | 用仓库里的 zice |
-| `ZMS_SRT_ROOT` | — | SRT 安装前缀（Windows 常用） |
 | `OPENSSL_ROOT_DIR` | Windows 下常能自动找到 | OpenSSL 前缀 |
 | `ZN_ENABLE_OPENSSL` | ON | TLS / WebRTC 的 DTLS |
 | `ZN_BUILD_EXAMPLES` | ON | 是否编 demo |
@@ -243,15 +235,14 @@ Windows 的 OpenSSL 可以用 [Win64 OpenSSL](https://slproweb.com/products/Win3
 ```
 include/zms/     头文件树，与 src/ 同构（core / media / bridge / protocol / publish / play / vod / pull / egress / ops / util）
 src/             实现：core / media / bridge / protocol / publish / play / vod / pull / egress / ops
-examples/        demo_media_server、demo_gb28181_device、demo_onvif_probe
+examples/        demo_media_server
 tests/           自动化测试（cmake -DZMS_BUILD_TESTS=ON 后 ctest）
 conf/            config.ini 模板
 cmake/           构建脚本，以及 build.local.cmake.example
 3rdpart/         znet、zmedia（内置源码）
 ```
 
-`demo_media_server` 是完整服务进程；`demo_gb28181_device` 用于 GB28181 设备端联调；
-`demo_onvif_probe` 是 ONVIF 客户端自检工具。
+`demo_media_server` 是完整服务进程。
 
 3rdpart 为内置源码，不依赖 git submodule；更新 ZN / ZM 后重新编译：
 

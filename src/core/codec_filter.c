@@ -291,9 +291,6 @@ zms_session_cap_role zms_session_capability_publish_role(const zms_media_source 
     if (!src) {
         return ZMS_PROTO_CAP_RTMP_PUBLISH;
     }
-    if (src->publish_origin == ZMS_ORIGIN_SRT_PUSH) {
-        return ZMS_PROTO_CAP_SRT_PUBLISH;
-    }
     if (src->publish_origin == ZMS_ORIGIN_RTP_PS_PUSH) {
         return ZMS_PROTO_CAP_RTP_PS_PUBLISH;
     }
@@ -302,9 +299,6 @@ zms_session_cap_role zms_session_capability_publish_role(const zms_media_source 
     }
     if (src->publish_origin == ZMS_ORIGIN_WEBRTC_PUSH) {
         return ZMS_PROTO_CAP_WEBRTC_PUBLISH;
-    }
-    if (strcmp(src->schema, ZMS_SCHEMA_SRT) == 0) {
-        return ZMS_PROTO_CAP_SRT_PUBLISH;
     }
     if (strcmp(src->schema, ZMS_SCHEMA_RTP_PS) == 0) {
         return ZMS_PROTO_CAP_RTP_PS_PUBLISH;

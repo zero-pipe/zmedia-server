@@ -40,7 +40,7 @@ ZMS_API zms_live_ingest *zms_live_ingest_create_publish(const char *app,
                                                         const char *stream_requested,
                                                         const zms_protocol_opts *opts);
 
-/** 以显式 schema 创建推流入站（如 ZMS_SCHEMA_SRT）。 */
+/** 以显式 schema 创建推流入站（如 ZMS_SCHEMA_RTSP）。 */
 ZMS_API zms_live_ingest *zms_live_ingest_create_publish_schema_vhost(const char *schema,
                                                                      const char *vhost,
                                                                      const char *app,

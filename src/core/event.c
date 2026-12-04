@@ -40,8 +40,6 @@ ZMS_API const char *zms_media_origin_str(zms_media_origin origin)
         return "rtmp_push";
     case ZMS_ORIGIN_RTSP_PUSH:
         return "rtsp_push";
-    case ZMS_ORIGIN_SRT_PUSH:
-        return "srt_push";
     case ZMS_ORIGIN_RTP_PS_PUSH:
         return "rtp_ps_push";
     case ZMS_ORIGIN_WEBRTC_PUSH:
