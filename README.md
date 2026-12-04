@@ -114,8 +114,8 @@ int main(void)
 链接方式与 `zms_server` 相同：`zms` + `znet`。
 
 嵌入和 API 分层的细节以 `include/zms/sdk.h`、`include/zms/server.h`、
-`src/README.md` 以及头文件注释为准。能力矩阵、URL 规则、线程/鉴权/录制约定、
-数据通路与安全传输，全部收在一份文档：[`docs/stream-pipeline.md`](docs/stream-pipeline.md)。
+`src/README.md` 以及头文件注释为准。并发模型的强制约定见
+[`docs/concurrency-contract.md`](docs/concurrency-contract.md)。
 
 ## 架构分层
 

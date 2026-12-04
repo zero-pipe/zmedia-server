@@ -1,6 +1,6 @@
 /**
  * @file test_flv_live_timestamps.c
- * @brief HTTP-FLV/WS-FLV 出流时间戳契约门禁（docs/flv-timestamp-contract.md T-1..T-5）。
+ * @brief HTTP-FLV/WS-FLV 出流时间戳契约门禁（见本文件 T-1..T-5）。
  *
  * 复用 test_g711_mute_audio.c 的建源范式：live_ingest 喂真实 Annex-B/AAC →
  * zms_flv_live_muxer 产出真实 FLV tag → 用 libflv 的 flv_tag_header_read 解字节。

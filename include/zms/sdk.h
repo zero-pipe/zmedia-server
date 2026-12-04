@@ -8,7 +8,7 @@
  * 只聚合稳定承诺的符号：版本、导出宏、服务器接口与 hooks/配置。
  * 不要在此头中继续 #include 协议/GOP/egress 等进阶细节。
  *
- * 分层与嵌入：docs/stream-pipeline.md
+ * 分层与嵌入：include/zms/server.h
  */
 #include "zms/version.h"
 #include "zms/zms_export.h"

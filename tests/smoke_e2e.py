@@ -222,7 +222,7 @@ def check_flv_timestamps(flv_body, workdir, ffprobe, fail):
     """把拉到的 HTTP-FLV 落盘，用 ffprobe 逐包校验 DTS 单调（契约 T-1）。
 
     只校验规则流：同轨 dts 非减；首视频 dts 从 0 附近起（T-2）；至少取得视频包。
-    校验依据 docs/flv-timestamp-contract.md。无 ffprobe 时返回 SKIP（不判失败）。
+    校验依据 FLV 时间戳约定（见 tests/test_flv_live_timestamps.c）。无 ffprobe 时返回 SKIP（不判失败）。
     """
     if not ffprobe:
         print("[smoke] SKIP FLV 时间戳校验：未找到 ffprobe（设 ZMS_FFPROBE）")
